@@ -57,23 +57,48 @@ export async function GET(req: NextRequest) {
       where.role = rawRole as any;
     }
 
+    const pageParam = url.searchParams.get('page');
+    const limitParam = url.searchParams.get('limit');
+    const usePagination = pageParam !== null || limitParam !== null;
+    const page = Math.max(1, parseInt(pageParam || '1', 10) || 1);
+    const limit = Math.min(500, Math.max(1, parseInt(limitParam || '100', 10) || 100));
+    const skip = (page - 1) * limit;
+
     const users = await prisma.user.findMany({
       where,
-      orderBy: { createdAt: 'desc' }
+      orderBy: { createdAt: 'desc' },
+      ...(usePagination ? { skip, take: limit } : {}),
+      select: {
+        id: true,
+        phone: true,
+        username: true,
+        email: true,
+        role: true,
+        membership: true,
+        isActive: true,
+        hasOldPhonePermission: true,
+        createdAt: true,
+        gstName: true,
+        gstNumber: true,
+        gstAddress: true,
+        gstCertificate: true,
+        avatar: true,
+        address: true,
+        city: true,
+        state: true,
+        pincode: true,
+        serviceArea: true,
+        staffId: true,
+      },
     });
 
-    console.log(`Fetched users count (filtered role: ${rawRole || 'ALL'}): ${users.length}`);
-
-    const safeUsers = users.map(user => {
-      const { password, avatar, ...rest } = user as any;
-      return {
-        ...rest,
-        role: user.role,
-        staffId: generateFormattedStaffId(user.role, user.id, (user as any).staffId),
-        customId: generateFormattedStaffId(user.role, user.id, (user as any).staffId),
-        avatar: avatar || ""
-      };
-    });
+    const safeUsers = users.map((user: any) => ({
+      ...user,
+      role: user.role,
+      staffId: generateFormattedStaffId(user.role, user.id, user.staffId),
+      customId: generateFormattedStaffId(user.role, user.id, user.staffId),
+      avatar: user.avatar || ""
+    }));
 
     return NextResponse.json(safeUsers, { headers: corsHeaders });
   } catch (error: any) {

@@ -22,18 +22,17 @@ export async function GET(req: Request) {
     const url = new URL(req.url);
     const status = url.searchParams.get('status');
 
-    // 3. Fetch user or business details to extract phone numbers for robust matching
-    const currentUser = await prisma.user.findUnique({
-      where: { id: session.id },
-      select: { id: true, phone: true },
-    });
-
-    const currentBiz = !currentUser
-      ? await prisma.business.findUnique({
-          where: { id: session.id },
-          select: { id: true, contactNumber: true },
-        })
-      : null;
+    // 3. Fetch user and business details in parallel to extract phone numbers for robust matching
+    const [currentUser, currentBiz] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: session.id },
+        select: { id: true, phone: true },
+      }),
+      prisma.business.findUnique({
+        where: { id: session.id },
+        select: { id: true, contactNumber: true },
+      }),
+    ]);
 
     const rawPhone = currentUser?.phone || currentBiz?.contactNumber || (session as any).phone || '';
     const clean10 = String(rawPhone).replace(/\D/g, '').slice(-10);
@@ -81,13 +80,15 @@ export async function GET(req: Request) {
       query.status = status;
     }
 
-    const total = await prisma.quote.count({ where: query });
-    const quotes = await prisma.quote.findMany({
-      where: query,
-      orderBy: { createdAt: 'desc' },
-      skip,
-      take: limit,
-    });
+    const [total, quotes] = await Promise.all([
+      prisma.quote.count({ where: query }),
+      prisma.quote.findMany({
+        where: query,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+      }),
+    ]);
 
     return jsonResponse({
       success: true,

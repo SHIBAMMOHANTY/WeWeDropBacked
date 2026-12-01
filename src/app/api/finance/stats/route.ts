@@ -8,6 +8,7 @@ const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization",
+  "Cache-Control": "s-maxage=5, stale-while-revalidate=15",
 };
 
 export async function OPTIONS() {
@@ -26,6 +27,12 @@ export async function GET(req: NextRequest) {
 
     const allPayouts = await prisma.financePayout.findMany({
       where,
+      select: {
+        amount: true,
+        status: true,
+        paymentMethod: true,
+        createdAt: true,
+      },
       orderBy: { createdAt: "desc" },
     });
 
@@ -51,7 +58,7 @@ export async function GET(req: NextRequest) {
       dailyMap.set(dateKey, { date: dateKey, amount: 0, count: 0 });
     }
 
-    allPayouts.forEach((p) => {
+    allPayouts.forEach((p: any) => {
       const isSuccess = p.status === "SUCCESS" || p.status === "RECEIVED" || p.status === "QUEUED";
       const pDate = new Date(p.createdAt);
 

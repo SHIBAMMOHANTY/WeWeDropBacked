@@ -5,6 +5,8 @@ export const dynamic = "force-dynamic";
 
 import { prisma } from "@/lib/prisma";
 import { NextResponse } from "next/server";
+import { waitUntil } from "@vercel/functions";
+import { emitRealtimeEvent } from "@/lib/realtime";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -295,6 +297,18 @@ export async function POST(req: Request) {
       status: statusMap[order.orderStatus] || 'UNKNOWN',
       ...(membershipType === "ELITE" ? { expireDate, expired } : {}),
     };
+
+    const createChannels = ["admin-dashboard"];
+    if (order.userId) createChannels.push(`user-${order.userId}`);
+    if (order.deliveryAgentId) createChannels.push(`agent-${order.deliveryAgentId}`);
+    waitUntil(
+      emitRealtimeEvent(createChannels, "order:created", {
+        orderId: order.id,
+        orderNumber: order.orderId,
+        orderStatus: order.orderStatus,
+        status: orderWithStatus.status,
+      })
+    );
 
     return NextResponse.json({
       ...orderWithStatus,

@@ -1,3 +1,5 @@
+import { getRedisClient } from '@/lib/redis';
+
 type CacheEntry<T> = {
   value: T;
   expiresAt: number;
@@ -8,10 +10,9 @@ export class CacheService {
   private static defaultTtlSeconds = 3600; // Default: 1 hour
 
   /**
-   * Get value from cache by key
+   * Synchronous L1 memory cache get (preserved for backward compatibility)
    */
   static get<T>(key: string): T | null {
-    // Implement Redis check here if a Redis library and credentials are added
     const entry = this.memoryCache.get(key);
     if (!entry) return null;
 
@@ -24,24 +25,67 @@ export class CacheService {
   }
 
   /**
-   * Set value in cache with TTL in seconds
+   * Distributed L1 (memory) + L2 (Upstash Redis) get
+   */
+  static async getAsync<T>(key: string): Promise<T | null> {
+    const memHit = this.get<T>(key);
+    if (memHit !== null) return memHit;
+
+    const redis = getRedisClient();
+    if (!redis) return null;
+
+    try {
+      const value = await redis.get<T>(key);
+      if (value !== null && value !== undefined) {
+        this.set(key, value, 300); // Warm local L1 memory for 5 min
+        return value;
+      }
+    } catch (err) {
+      console.warn('[CacheService] Redis get error:', err);
+    }
+    return null;
+  }
+
+  /**
+   * Synchronous L1 memory cache set
    */
   static set<T>(key: string, value: T, ttlSeconds: number = this.defaultTtlSeconds): void {
-    // Implement Redis store here if a Redis library is added
     const expiresAt = Date.now() + ttlSeconds * 1000;
     this.memoryCache.set(key, { value, expiresAt });
   }
 
   /**
-   * Delete value from cache by key
+   * Distributed L1 (memory) + L2 (Upstash Redis) set
    */
+  static async setAsync<T>(key: string, value: T, ttlSeconds: number = this.defaultTtlSeconds): Promise<void> {
+    this.set(key, value, ttlSeconds);
+
+    const redis = getRedisClient();
+    if (!redis) return;
+
+    try {
+      await redis.set(key, value, { ex: ttlSeconds });
+    } catch (err) {
+      console.warn('[CacheService] Redis set error:', err);
+    }
+  }
+
   static delete(key: string): void {
     this.memoryCache.delete(key);
   }
 
-  /**
-   * Clear all items from cache
-   */
+  static async deleteAsync(key: string): Promise<void> {
+    this.delete(key);
+    const redis = getRedisClient();
+    if (!redis) return;
+
+    try {
+      await redis.del(key);
+    } catch (err) {
+      console.warn('[CacheService] Redis del error:', err);
+    }
+  }
+
   static clear(): void {
     this.memoryCache.clear();
   }

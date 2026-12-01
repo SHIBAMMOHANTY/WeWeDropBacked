@@ -4,6 +4,8 @@ export const dynamic = "force-dynamic";
 import { prisma } from "@/lib/prisma";
 import { getAuthSession } from "@/lib/api";
 import { NextRequest, NextResponse } from "next/server";
+import { waitUntil } from "@vercel/functions";
+import { emitRealtimeEvent } from "@/lib/realtime";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -224,6 +226,19 @@ export async function PATCH(req: NextRequest) {
       paymentStatus: updatedOrder.paymentStatus,
       paymentStatusLabel: mapPaymentStatus(updatedOrder.paymentStatus),
     };
+
+    const channels = ["admin-dashboard"];
+    if (updatedOrder.userId) channels.push(`user-${updatedOrder.userId}`);
+    if (updatedOrder.deliveryAgentId) channels.push(`agent-${updatedOrder.deliveryAgentId}`);
+    waitUntil(
+      emitRealtimeEvent(channels, "order:updated", {
+        orderId: updatedOrder.id,
+        orderNumber: updatedOrder.orderId,
+        orderStatus: updatedOrder.orderStatus,
+        status: orderWithStatus.status,
+        paymentStatus: updatedOrder.paymentStatus,
+      })
+    );
 
     return NextResponse.json(orderWithStatus, { headers: corsHeaders });
   } catch (error) {

@@ -7,7 +7,7 @@ const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-  'Cache-Control': 's-maxage=2, stale-while-revalidate=10',
+  'Cache-Control': 's-maxage=10, stale-while-revalidate=30',
 };
 
 export async function OPTIONS() {
@@ -23,7 +23,8 @@ export async function GET(req: NextRequest) {
       status4Count,
       status5Count,
       revenueAgg,
-      allUsers,
+      userRegCount,
+      businessCount,
       totalListings
     ] = await Promise.all([
       prisma.order.count({ where: { deleted: false } }).catch(() => 0),
@@ -35,13 +36,11 @@ export async function GET(req: NextRequest) {
         where: { deleted: false },
         _sum: { amount: true }
       }).catch(() => ({ _sum: { amount: 0 } })),
-      prisma.user.findMany({ select: { role: true } }).catch(() => []),
+      prisma.user.count({ where: { role: 'USER' } }).catch(() => 0),
+      prisma.user.count({ where: { role: 'BUSINESS' } }).catch(() => 0),
       prisma.oldPhoneListing.count().catch(() => 0),
     ]);
 
-    const totalUsers = allUsers.length;
-    const userRegCount = allUsers.filter(u => u.role === 'USER').length;
-    const businessCount = allUsers.filter(u => u.role === 'BUSINESS').length;
     const totalRev = revenueAgg._sum?.amount || 0;
 
     return NextResponse.json({

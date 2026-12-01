@@ -3,6 +3,8 @@ export const dynamic = "force-dynamic";
 
 import { prisma } from "@/lib/prisma";
 import { NextRequest, NextResponse } from "next/server";
+import { waitUntil } from "@vercel/functions";
+import { emitRealtimeEvent } from "@/lib/realtime";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -97,6 +99,16 @@ async function handleAssign(req: NextRequest) {
         updatedCount++;
       }
 
+      if (targetAgentId) {
+        waitUntil(
+          emitRealtimeEvent([`agent-${targetAgentId}`, "admin-dashboard"], "pickup:assigned", {
+            orderIds: ordersToUpdate.map((o: any) => o.id),
+            deliveryAgentId: targetAgentId,
+            updatedCount,
+          })
+        );
+      }
+
       return NextResponse.json(
         {
           success: true,
@@ -137,6 +149,17 @@ async function handleAssign(req: NextRequest) {
 
     const newOrderStatus = (existingOrder.orderStatus === 3 || existingOrder.orderStatus === 2) ? 4 : (existingOrder.orderStatus || 1);
     const updatedOrder = await updateOrderAgent(existingOrder.id, targetAgentId, newOrderStatus);
+
+    if (targetAgentId) {
+      waitUntil(
+        emitRealtimeEvent([`agent-${targetAgentId}`, "admin-dashboard"], "pickup:assigned", {
+          orderId: updatedOrder.id,
+          orderNumber: updatedOrder.orderId,
+          deliveryAgentId: targetAgentId,
+          orderStatus: newOrderStatus,
+        })
+      );
+    }
 
     return NextResponse.json(
       {

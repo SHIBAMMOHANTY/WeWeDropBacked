@@ -58,14 +58,16 @@ export async function GET(req: Request) {
       }
     }
 
-    // 3. Query documents using Prisma client
-    const total = await prisma.quote.count({ where: query });
-    const quotes = await prisma.quote.findMany({
-      where: query,
-      orderBy: { createdAt: 'desc' },
-      skip,
-      take: limit,
-    });
+    // 3. Query count and paginated documents in parallel
+    const [total, quotes] = await Promise.all([
+      prisma.quote.count({ where: query }),
+      prisma.quote.findMany({
+        where: query,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+      }),
+    ]);
 
     // 4. Return paginated quotes with strict no-cache headers
     return jsonResponse(

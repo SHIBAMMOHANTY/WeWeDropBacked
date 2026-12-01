@@ -45,20 +45,29 @@ export class QuoteService {
     const { brand, model, storage, condition, batteryHealth, screenDamage, accessories } =
       QuoteInputSchema.parse(rawInput);
 
-    // ─── 1. Find in DeviceMaster (buyback catalog) — most reliable source ───
+    // ─── 1. Find in DeviceMaster & Device collection in parallel ───
     const brandKeywords = brand.split(/\s+/);
     const modelKeywords = model.split(/\s+/);
+    const deviceSlug = `${brand}-${model}-${storage || '128GB'}`
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)+/g, '');
 
-    const masterDevice = await prisma.deviceMaster.findFirst({
-      where: {
-        AND: [
-          ...brandKeywords.map(kw => ({ brand: { contains: kw, mode: 'insensitive' as const } })),
-          ...modelKeywords.map(kw => ({ model: { contains: kw, mode: 'insensitive' as const } })),
-          { storage: { contains: storage, mode: 'insensitive' } },
-          { isActive: true },
-        ],
-      },
-    });
+    const [masterDevice, initialDevice] = await Promise.all([
+      prisma.deviceMaster.findFirst({
+        where: {
+          AND: [
+            ...brandKeywords.map(kw => ({ brand: { contains: kw, mode: 'insensitive' as const } })),
+            ...modelKeywords.map(kw => ({ model: { contains: kw, mode: 'insensitive' as const } })),
+            { storage: { contains: storage, mode: 'insensitive' } },
+            { isActive: true },
+          ],
+        },
+      }),
+      prisma.device.findUnique({
+        where: { slug: deviceSlug },
+      }),
+    ]);
 
     // ─── 2. If no storage match, try without storage constraint ───
     const masterDeviceNoStorage = !masterDevice
@@ -75,16 +84,7 @@ export class QuoteService {
       : null;
 
     const dm = masterDevice ?? masterDeviceNoStorage;
-
-    // Check if device is in Device collection, register if missing (as required by Mobile Price Intel spec)
-    const deviceSlug = `${brand}-${model}-${storage || '128GB'}`
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/(^-|-$)+/g, '');
-
-    let device = await prisma.device.findUnique({
-      where: { slug: deviceSlug },
-    });
+    let device = initialDevice;
 
     if (!device) {
       const isApple = brand.toLowerCase() === 'apple' || model.toLowerCase().includes('iphone');

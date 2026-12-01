@@ -2,6 +2,7 @@ import { sendOTP } from '@/lib/otp';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
+import { checkRateLimit } from '@/lib/rateLimit';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -15,6 +16,14 @@ export async function OPTIONS() {
 
 export async function POST(req: Request) {
   try {
+    const rl = await checkRateLimit(req, 'otp_send', 5, 60);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: 'Too many OTP requests. Please try again in a minute.' },
+        { status: 429, headers: corsHeaders }
+      );
+    }
+
     const body = await req.json();
 
     // Accept 'phone' (primary) or fallback to legacy 'email' field

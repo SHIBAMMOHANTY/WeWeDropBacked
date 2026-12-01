@@ -1,38 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { waitUntil } from '@vercel/functions';
 import { CacheService } from '@/lib/mobile/cache';
 import { prisma } from '@/lib/prisma';
+import { checkRateLimit } from '@/lib/rateLimit';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, Accept, x-agent-key, x-user-id',
 };
-import { getCashifyPrice } from '@/lib/cashify-scraper';
 
-// Brand-specific image map for known brands
-const BRAND_IMAGES: Record<string, string> = {
-  apple:    'https://images.unsplash.com/photo-1510557880182-3d4d3cba35a5?q=80&w=350&h=350&fit=crop',
-  iphone:   'https://images.unsplash.com/photo-1510557880182-3d4d3cba35a5?q=80&w=350&h=350&fit=crop',
-  samsung:  'https://images.unsplash.com/photo-1610945415295-d9bbf067e59c?q=80&w=350&h=350&fit=crop',
-  oneplus:  'https://images.unsplash.com/photo-1585060544812-6b45742d762f?q=80&w=350&h=350&fit=crop',
-  xiaomi:   'https://images.unsplash.com/photo-1598327105666-5b89351aff97?q=80&w=350&h=350&fit=crop',
-  redmi:    'https://images.unsplash.com/photo-1598327105666-5b89351aff97?q=80&w=350&h=350&fit=crop',
-  realme:   'https://images.unsplash.com/photo-1605236453806-6ff36851218e?q=80&w=350&h=350&fit=crop',
-  oppo:     'https://images.unsplash.com/photo-1582743779565-c1d9f8bf4bd4?q=80&w=350&h=350&fit=crop',
-  vivo:     'https://images.unsplash.com/photo-1601784551446-20c9e07cdbdb?q=80&w=350&h=350&fit=crop',
-  google:   'https://images.unsplash.com/photo-1607252650355-f7fd0460ccdb?q=80&w=350&h=350&fit=crop',
-  pixel:    'https://images.unsplash.com/photo-1607252650355-f7fd0460ccdb?q=80&w=350&h=350&fit=crop',
-  motorola: 'https://images.unsplash.com/photo-1609252925881-22df35b3f5c3?q=80&w=350&h=350&fit=crop',
-  nothing:  'https://images.unsplash.com/photo-1672826055490-b9fd06fb81d2?q=80&w=350&h=350&fit=crop',
+const searchResponseHeaders = {
+  ...corsHeaders,
+  'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
 };
-
-function getBrandImage(brand: string): string {
-  const key = brand.toLowerCase();
-  for (const [b, img] of Object.entries(BRAND_IMAGES)) {
-    if (key.includes(b)) return img;
-  }
-  return 'https://images.unsplash.com/photo-1598327105666-5b89351aff97?q=80&w=350&h=350&fit=crop';
-}
+import { getCashifyPrice } from '@/lib/cashify-scraper';
 
 function normalizeQuery(q: string): string {
   return q.toLowerCase()
@@ -146,6 +128,14 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
+    const rl = await checkRateLimit(req, 'mobile_search', 60, 60);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: 'Rate limit exceeded. Please slow down.' },
+        { status: 429, headers: corsHeaders }
+      );
+    }
+
     const { searchParams } = new URL(req.url);
     const query = searchParams.get('q');
     const pageStr = searchParams.get('page') || '1';
@@ -162,10 +152,10 @@ export async function GET(req: NextRequest) {
     // Versioned key prevents prior accessory-containing search results from
     // being served until their old TTL expires.
     const cacheKey = `mobile_handset_search_v4_${normalizedQuery}_page_${page}`;
-    const cachedData = CacheService.get<any[]>(cacheKey);
+    const cachedData = await CacheService.getAsync<any[]>(cacheKey);
 
     if (cachedData) {
-      return NextResponse.json({ success: true, results: cachedData });
+      return NextResponse.json({ success: true, results: cachedData }, { headers: searchResponseHeaders });
     }
 
     // ─── 1. Search DB (Device collection — scraped & stored devices) ───
@@ -212,31 +202,55 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    const dbDevices = await prisma.device.findMany({
-      where: { AND: keywordFiltersDevice },
-      include: { currentPrices: true },
-      take: 30,
-    });
-
-    // ─── 2. Search DeviceMaster (buyback catalog) ───
-    const dbDeviceMasters = await prisma.deviceMaster.findMany({
-      where: {
-        AND: keywordFiltersMaster,
-        isActive: true,
-        isDeleted: false,
-      },
-      take: 30,
-    });
+    // ─── 1 & 2. Search Device and DeviceMaster in parallel with minimal selected fields ───
+    const [dbDevices, dbDeviceMasters]: [any[], any[]] = await Promise.all([
+      prisma.device.findMany({
+        where: { AND: keywordFiltersDevice },
+        select: {
+          id: true,
+          brand: true,
+          model: true,
+          images: true,
+          releaseDate: true,
+          launchPrice: true,
+          currentPrices: {
+            select: {
+              seller: true,
+              price: true,
+              mrp: true,
+            },
+          },
+        },
+        take: 30,
+      }),
+      prisma.deviceMaster.findMany({
+        where: {
+          AND: keywordFiltersMaster,
+          isActive: true,
+          isDeleted: false,
+        },
+        select: {
+          id: true,
+          brand: true,
+          model: true,
+          storage: true,
+          launchDate: true,
+          basePriceExcellent: true,
+          launchPrice: true,
+        },
+        take: 30,
+      }),
+    ]);
 
     // ─── Map Device results ───
     const deviceResults = dbDevices.filter((device) => isHandsetModel(device.model)).map(d => {
-      const flipkartPrice = d.currentPrices.find(cp => cp.seller.toLowerCase() === 'flipkart');
+      const flipkartPrice = d.currentPrices.find((cp: any) => cp.seller.toLowerCase() === 'flipkart');
       const fallbackPrice = d.currentPrices[0];
       return {
         id:          d.id,
         brand:       d.brand,
         model:       d.model,
-        image:       d.images?.[0] || getBrandImage(d.brand),
+        image:       d.images?.[0] || null,
         releaseDate: d.releaseDate || undefined,
         price:       flipkartPrice?.price ?? fallbackPrice?.price ?? (d.launchPrice ? Math.round(d.launchPrice * 0.85) : undefined),
         mrp:         flipkartPrice?.mrp  ?? fallbackPrice?.mrp  ?? d.launchPrice ?? undefined,
@@ -248,7 +262,7 @@ export async function GET(req: NextRequest) {
       id:          dm.id,
       brand:       dm.brand,
       model:       `${dm.model} (${dm.storage})`,
-      image:       getBrandImage(dm.brand),
+      image:       null,
       releaseDate: dm.launchDate || undefined,
       price:       dm.basePriceExcellent,
       mrp:         dm.launchPrice,
@@ -283,7 +297,7 @@ export async function GET(req: NextRequest) {
       try {
         const { ScraperService } = await import('@/services/mobile/scraper.service');
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 12000);
+        const timeout = setTimeout(() => controller.abort(), 4000);
 
         const scrapedResults = await Promise.race([
           ScraperService.search(normalizedQuery, page),
@@ -299,7 +313,7 @@ export async function GET(req: NextRequest) {
             id:          p.id,
             brand:       p.brand,
             model:       p.model,
-            image:       p.image || getBrandImage(p.brand),
+            image:       p.image || null,
             releaseDate: p.releaseDate,
             price:       p.price,
             mrp:         p.mrp,
@@ -315,8 +329,9 @@ export async function GET(req: NextRequest) {
           combined.sort((a, b) => calculateRelevance(b, keywords, normalizedQuery) - calculateRelevance(a, keywords, normalizedQuery));
           results = combined;
 
-          // Background: register scraped devices in DB
-          Promise.all(scrapedResults.map(async (p: any) => {
+          // Background: register scraped devices in DB safely after response via waitUntil
+          waitUntil(
+            Promise.all(scrapedResults.map(async (p: any) => {
             const cleanStorage = p.model.match(/\b\d+\s*(?:gb|tb)\b/i)?.[0] || '128GB';
             const slug = `${p.brand}-${p.model}-${cleanStorage}`
               .toLowerCase()
@@ -358,7 +373,8 @@ export async function GET(req: NextRequest) {
             } catch (err) {
               console.error('Failed to register scraped device in DB:', err);
             }
-          })).catch(err => console.error('Background device registration failed:', err));
+          })).catch(err => console.error('Background device registration failed:', err))
+          );
         }
       } catch {
         // Scraper failed entirely — results stays as merged DB results
@@ -413,10 +429,10 @@ export async function GET(req: NextRequest) {
     }
 
     if (results.length > 0) {
-      CacheService.set(cacheKey, results, 1800);
+      await CacheService.setAsync(cacheKey, results, 1800);
     }
 
-    return NextResponse.json({ success: true, results });
+    return NextResponse.json({ success: true, results }, { headers: searchResponseHeaders });
   } catch (error: any) {
     console.error('Error in mobile search API:', error);
     return NextResponse.json(

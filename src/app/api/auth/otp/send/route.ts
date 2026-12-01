@@ -5,6 +5,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { sendOTP } from "@/lib/otp";
 import { getOrCreateNumericId } from "@/lib/userIdMap";
+import { checkRateLimit } from "@/lib/rateLimit";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -18,6 +19,14 @@ export async function OPTIONS() {
 
 export async function POST(req: Request) {
   try {
+    const rl = await checkRateLimit(req, "auth_otp_send", 5, 60);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many OTP requests. Please try again in a minute." },
+        { status: 429, headers: corsHeaders }
+      );
+    }
+
     const body = await req.json();
     let { phone, type } = body;
 

@@ -31,7 +31,12 @@ export async function GET() {
       formattedPrices[price.category][price.type] = price.price;
     });
     
-    return NextResponse.json(formattedPrices, { headers: corsHeaders });
+    return NextResponse.json(formattedPrices, {
+      headers: {
+        ...corsHeaders,
+        "Cache-Control": "public, s-maxage=300, stale-while-revalidate=600",
+      },
+    });
   } catch (error) {
     return NextResponse.json({ error: "Failed to fetch prices" }, { status: 500, headers: corsHeaders });
   }

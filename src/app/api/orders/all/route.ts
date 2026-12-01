@@ -25,32 +25,103 @@ export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const yearFilter = searchParams.get('year');
+    const pageParam = searchParams.get('page');
+    const limitParam = searchParams.get('limit');
 
-    // SAFE FETCH: Avoid Prisma relation joins on businessId to prevent Malformed ObjectID errors when businessId is a plain string
-    const orders = await prisma.order.findMany({
-      where: { deleted: false },
-      orderBy: [
-        { createdAt: "desc" },
-        { id: "desc" }
-      ]
-    });
-
-    let filteredOrders = orders;
+    const where: any = { deleted: false };
     if (yearFilter) {
       const targetYear = parseInt(yearFilter, 10);
       if (!Number.isNaN(targetYear)) {
-        filteredOrders = orders.filter((order: any) => {
-          if (!order.serviceDate) return false;
-          const date = new Date(order.serviceDate);
-          return date.getUTCFullYear() === targetYear;
-        });
+        where.serviceDate = {
+          gte: new Date(Date.UTC(targetYear, 0, 1)),
+          lt: new Date(Date.UTC(targetYear + 1, 0, 1)),
+        };
       }
     }
 
-    // Safely load businesses and users for manual map lookup
+    const usePagination = pageParam !== null || limitParam !== null;
+    const page = Math.max(1, parseInt(pageParam || '1', 10) || 1);
+    const limit = Math.min(500, Math.max(1, parseInt(limitParam || '100', 10) || 100));
+    const skip = (page - 1) * limit;
+
+    // SAFE FETCH: Avoid Prisma relation joins on businessId to prevent Malformed ObjectID errors when businessId is a plain string
+    const [orders, totalCount] = usePagination
+      ? await Promise.all([
+          prisma.order.findMany({
+            where,
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            skip,
+            take: limit,
+          }),
+          prisma.order.count({ where }),
+        ])
+      : [
+          await prisma.order.findMany({
+            where,
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          }),
+          0,
+        ];
+
+    const isObjectId = (val: unknown): val is string =>
+      typeof val === 'string' && /^[a-fA-F0-9]{24}$/.test(val);
+
+    const userIdSet = new Set<string>();
+    const businessObjectIdSet = new Set<string>();
+    const businessNameSet = new Set<string>();
+
+    for (const order of orders) {
+      if (isObjectId(order.userId)) userIdSet.add(order.userId);
+      if (isObjectId(order.deliveryAgentId)) userIdSet.add(order.deliveryAgentId);
+      if (order.businessId) {
+        if (isObjectId(order.businessId)) {
+          businessObjectIdSet.add(order.businessId);
+        } else if (typeof order.businessId === 'string' && order.businessId.trim()) {
+          businessNameSet.add(order.businessId.trim());
+        }
+      }
+    }
+
+    const businessOrFilters: any[] = [];
+    if (businessObjectIdSet.size > 0) {
+      businessOrFilters.push({ id: { in: Array.from(businessObjectIdSet) } });
+    }
+    if (businessNameSet.size > 0) {
+      businessOrFilters.push({ dealerName: { in: Array.from(businessNameSet) } });
+    }
+
+    // Fetch only referenced businesses and users with minimal selected fields
     const [businesses, users] = await Promise.all([
-      prisma.business.findMany().catch(() => [] as any[]),
-      prisma.user.findMany().catch(() => [] as any[]),
+      businessOrFilters.length > 0
+        ? prisma.business
+            .findMany({
+              where: { OR: businessOrFilters },
+              select: {
+                id: true,
+                dealerName: true,
+                contactNumber: true,
+                email: true,
+              },
+            })
+            .catch(() => [] as any[])
+        : Promise.resolve([] as any[]),
+      userIdSet.size > 0
+        ? prisma.user
+            .findMany({
+              where: { id: { in: Array.from(userIdSet) } },
+              select: {
+                id: true,
+                phone: true,
+                username: true,
+                email: true,
+                role: true,
+                isActive: true,
+                avatar: true,
+                serviceArea: true,
+              },
+            })
+            .catch(() => [] as any[])
+        : Promise.resolve([] as any[]),
     ]);
 
     const businessMap = new Map<string, any>(businesses.map((b: any) => [String(b.id), b]));
@@ -67,7 +138,7 @@ export async function GET(req: NextRequest) {
       5: 'DELIVERED'
     };
 
-    const ordersWithStatus = filteredOrders.map((order: any) => {
+    const ordersWithStatus = orders.map((order: any) => {
       let business = order.businessId ? businessMap.get(String(order.businessId)) : null;
       if (!business && order.businessId && typeof order.businessId === 'string') {
         business = businessByNameMap.get(order.businessId.toLowerCase().trim());
@@ -154,7 +225,11 @@ export async function GET(req: NextRequest) {
     });
 
     return NextResponse.json(
-      { orders: ordersWithStatus, totalCount: ordersWithStatus.length },
+      {
+        orders: ordersWithStatus,
+        totalCount: usePagination ? totalCount : ordersWithStatus.length,
+        ...(usePagination ? { page, limit, totalPages: Math.ceil(totalCount / limit) } : {}),
+      },
       { headers: corsHeaders }
     );
   } catch (error: any) {

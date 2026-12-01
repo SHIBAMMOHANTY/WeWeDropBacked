@@ -1,4 +1,4 @@
-﻿export const runtime = "nodejs";
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 import { NextRequest, NextResponse } from "next/server";
@@ -23,7 +23,16 @@ export async function GET(req: NextRequest) {
       orderBy: {
         createdAt: "desc",
       },
-      include: {
+      select: {
+        id: true,
+        phone: true,
+        username: true,
+        email: true,
+        role: true,
+        isActive: true,
+        avatar: true,
+        serviceArea: true,
+        createdAt: true,
         deliveryAssignments: {
           select: {
             id: true,
@@ -35,7 +44,7 @@ export async function GET(req: NextRequest) {
       },
     });
 
-    const formattedAgents = agents.map(({ password, ...agent }) => ({
+    const formattedAgents = agents.map((agent: any) => ({
       ...agent,
       assignedCount: agent.deliveryAssignments ? agent.deliveryAssignments.length : 0,
     }));

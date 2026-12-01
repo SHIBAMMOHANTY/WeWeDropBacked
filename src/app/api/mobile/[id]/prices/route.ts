@@ -14,6 +14,11 @@ const corsHeaders = {
 };
 import { prisma } from '@/lib/prisma';
 
+const pricesResponseHeaders = {
+  ...corsHeaders,
+  'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+};
+
 export async function GET(
   req: NextRequest,
   { params }: { params: { id: string } }
@@ -25,12 +30,17 @@ export async function GET(
       return NextResponse.json({ error: 'Device identifier is required' }, { status: 400 });
     }
 
-    // ─── 1. Resolve device from Device collection (full specs) ───
+    // ─── 1. Resolve device & DeviceMaster in parallel when id is a Mongo ObjectId ───
+    const isObjectId = /^[0-9a-fA-F]{24}$/.test(id);
     let device: any = null;
-    if (id.match(/^[0-9a-fA-F]{24}$/)) {
-      device = await DeviceRepository.findById(id);
-    }
-    if (!device) {
+    let master: any = null;
+
+    if (isObjectId) {
+      [device, master] = await Promise.all([
+        DeviceRepository.findById(id),
+        prisma.deviceMaster.findUnique({ where: { id } }),
+      ]);
+    } else {
       device = await DeviceRepository.findBySlug(id);
     }
 
@@ -74,12 +84,11 @@ export async function GET(
       return NextResponse.json({
         success: true,
         data: { lowestPrice, highestPrice, averagePrice, prices },
-      });
+      }, { headers: pricesResponseHeaders });
     }
 
     // ─── 2. Fallback to DeviceMaster (buyback catalog) by ObjectId ───
-    if (id.match(/^[0-9a-fA-F]{24}$/)) {
-      const master = await prisma.deviceMaster.findUnique({ where: { id } });
+    if (isObjectId) {
 
       if (master) {
         const baseLaunchPrice = master.launchPrice;
