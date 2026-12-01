@@ -1,5 +1,10 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  compress: true,
+  poweredByHeader: false,
+  httpAgentOptions: {
+    keepAlive: true,
+  },
   typescript: {
     ignoreBuildErrors: true,
   },

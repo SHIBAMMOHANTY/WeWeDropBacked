@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 import { prisma } from "@/lib/prisma";
+import { CacheService } from "@/lib/mobile/cache";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -16,6 +17,12 @@ export async function OPTIONS() {
 
 export async function GET(req: NextRequest) {
   try {
+    const cacheKey = "orders_stats_v1";
+    const cached = await CacheService.getAsync<any>(cacheKey);
+    if (cached) {
+      return NextResponse.json(cached, { headers: corsHeaders });
+    }
+
     const [
       totalOrders,
       status1Count,
@@ -43,7 +50,7 @@ export async function GET(req: NextRequest) {
 
     const totalRev = revenueAgg._sum?.amount || 0;
 
-    return NextResponse.json({
+    const payload = {
       success: true,
       membership: totalOrders, // "membership card me cound https://wepick-rho.vercel.app/api/orders/all get count"
       pickupRequests: status1Count,
@@ -54,7 +61,11 @@ export async function GET(req: NextRequest) {
       retailPickup: 0,
       mobileListing: totalListings,
       totalRevenue: totalRev,
-    }, { headers: corsHeaders });
+    };
+
+    await CacheService.setAsync(cacheKey, payload, 60);
+
+    return NextResponse.json(payload, { headers: corsHeaders });
 
   } catch (error: any) {
     console.error("Fast stats error:", error);

@@ -84,7 +84,12 @@ export async function GET(req: NextRequest) {
       paymentStatusLabel: mapPaymentStatus(order.paymentStatus)
     }));
 
-    return NextResponse.json(ordersWithStatus, { headers: corsHeaders });
+    return NextResponse.json(ordersWithStatus, {
+      headers: {
+        ...corsHeaders,
+        "Cache-Control": "s-maxage=5, stale-while-revalidate=15",
+      },
+    });
   } catch (error) {
     console.error("Error fetching orders:", error);
     return NextResponse.json({ error: "Failed to fetch orders" }, { status: 500, headers: corsHeaders });
@@ -166,11 +171,11 @@ export async function PATCH(req: NextRequest) {
 
     const statusLabel = typeof status === "string" ? status : (
       numericStatus === 1 ? "PICKUP_REQUESTED" :
-      numericStatus === 2 ? (finalServiceType === "IN_SERVICE_CENTER" ? "IN_SERVICE_CENTER" : "IN_HOUSE_SERVICE") :
-      numericStatus === 3 ? "REPAIRING" :
-      numericStatus === 4 ? "OUT_FOR_DELIVERY" :
-      numericStatus === 5 ? "DELIVERED" :
-      numericStatus === -1 ? "REJECTED" : "STATUS_UPDATED"
+        numericStatus === 2 ? (finalServiceType === "IN_SERVICE_CENTER" ? "IN_SERVICE_CENTER" : "IN_HOUSE_SERVICE") :
+          numericStatus === 3 ? "REPAIRING" :
+            numericStatus === 4 ? "OUT_FOR_DELIVERY" :
+              numericStatus === 5 ? "DELIVERED" :
+                numericStatus === -1 ? "REJECTED" : "STATUS_UPDATED"
     );
 
     const historyEntry = {

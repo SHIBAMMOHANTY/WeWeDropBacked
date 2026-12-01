@@ -8,7 +8,7 @@ const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-  'Cache-Control': 's-maxage=1, stale-while-revalidate=5',
+  'Cache-Control': 's-maxage=10, stale-while-revalidate=30',
 };
 
 export async function OPTIONS() {
@@ -47,21 +47,21 @@ export async function GET(req: NextRequest) {
     // SAFE FETCH: Avoid Prisma relation joins on businessId to prevent Malformed ObjectID errors when businessId is a plain string
     const [orders, totalCount] = usePagination
       ? await Promise.all([
-          prisma.order.findMany({
-            where,
-            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-            skip,
-            take: limit,
-          }),
-          prisma.order.count({ where }),
-        ])
+        prisma.order.findMany({
+          where,
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          skip,
+          take: limit,
+        }),
+        prisma.order.count({ where }),
+      ])
       : [
-          await prisma.order.findMany({
-            where,
-            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-          }),
-          0,
-        ];
+        await prisma.order.findMany({
+          where,
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        }),
+        0,
+      ];
 
     const isObjectId = (val: unknown): val is string =>
       typeof val === 'string' && /^[a-fA-F0-9]{24}$/.test(val);
@@ -94,33 +94,33 @@ export async function GET(req: NextRequest) {
     const [businesses, users] = await Promise.all([
       businessOrFilters.length > 0
         ? prisma.business
-            .findMany({
-              where: { OR: businessOrFilters },
-              select: {
-                id: true,
-                dealerName: true,
-                contactNumber: true,
-                email: true,
-              },
-            })
-            .catch(() => [] as any[])
+          .findMany({
+            where: { OR: businessOrFilters },
+            select: {
+              id: true,
+              dealerName: true,
+              contactNumber: true,
+              email: true,
+            },
+          })
+          .catch(() => [] as any[])
         : Promise.resolve([] as any[]),
       userIdSet.size > 0
         ? prisma.user
-            .findMany({
-              where: { id: { in: Array.from(userIdSet) } },
-              select: {
-                id: true,
-                phone: true,
-                username: true,
-                email: true,
-                role: true,
-                isActive: true,
-                avatar: true,
-                serviceArea: true,
-              },
-            })
-            .catch(() => [] as any[])
+          .findMany({
+            where: { id: { in: Array.from(userIdSet) } },
+            select: {
+              id: true,
+              phone: true,
+              username: true,
+              email: true,
+              role: true,
+              isActive: true,
+              avatar: true,
+              serviceArea: true,
+            },
+          })
+          .catch(() => [] as any[])
         : Promise.resolve([] as any[]),
     ]);
 
@@ -143,7 +143,7 @@ export async function GET(req: NextRequest) {
       if (!business && order.businessId && typeof order.businessId === 'string') {
         business = businessByNameMap.get(order.businessId.toLowerCase().trim());
       }
-      
+
       const user = order.userId ? userMap.get(String(order.userId)) : null;
       const deliveryAgent = order.deliveryAgentId ? userMap.get(String(order.deliveryAgentId)) : null;
 
@@ -169,9 +169,9 @@ export async function GET(req: NextRequest) {
         updatedByAgentId: rf.updatedByAgentId || order.deliveryAgentId || null,
         updatedByAgentName: rf.updatedByAgentName || deliveryAgent?.username || deliveryAgent?.phone || null,
         statusHistory: rf.statusHistory || [],
-        serviceDate: order.serviceDate ? new Date(order.serviceDate).toISOString().slice(0,10) : null,
-        deliveryDate: order.deliveryDate ? new Date(order.deliveryDate).toISOString().slice(0,10) : null,
-        serviceCenterDate: order.serviceCenterDate ? new Date(order.serviceCenterDate).toISOString().slice(0,10) : null,
+        serviceDate: order.serviceDate ? new Date(order.serviceDate).toISOString().slice(0, 10) : null,
+        deliveryDate: order.deliveryDate ? new Date(order.deliveryDate).toISOString().slice(0, 10) : null,
+        serviceCenterDate: order.serviceCenterDate ? new Date(order.serviceCenterDate).toISOString().slice(0, 10) : null,
         billingDate: order.billingDate,
         orderDate: order.createdAt,
         customerName: order.customerName,

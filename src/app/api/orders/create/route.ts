@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { NextResponse } from "next/server";
 import { waitUntil } from "@vercel/functions";
 import { emitRealtimeEvent } from "@/lib/realtime";
+import { CacheService } from "@/lib/mobile/cache";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -72,8 +73,12 @@ export async function POST(req: Request) {
     }
 
     // Auto-resolve or create user by contactNumber if userId not provided
+    let userAlreadyVerified = false;
     if (!userId && contactNumber) {
-      let existingUser = await prisma.user.findFirst({ where: { phone: contactNumber } });
+      let existingUser = await prisma.user.findFirst({
+        where: { phone: contactNumber },
+        select: { id: true },
+      });
       if (!existingUser) {
         existingUser = await prisma.user.create({
           data: {
@@ -83,10 +88,12 @@ export async function POST(req: Request) {
             address: data.pickupAddress || data.fullAddress || data.address || "",
             pincode: data.pincode ? String(data.pincode) : "",
             state: data.state ? String(data.state) : "",
-          }
+          },
+          select: { id: true },
         });
       }
       userId = existingUser.id;
+      userAlreadyVerified = true;
     }
 
     // Auto-generate paymentId for intake orders if omitted
@@ -111,15 +118,6 @@ export async function POST(req: Request) {
       );
     }
 
-    // Check if userId is valid
-    const user = await prisma.user.findUnique({ where: { id: userId } });
-    if (!user) {
-      return NextResponse.json(
-        { error: "Invalid userId" },
-        { status: 400, headers: corsHeaders }
-      );
-    }
-
     // Validate Cloudinary URL for billImage only if provided and non-empty
     if (billImage && typeof billImage === "string" && billImage.trim() !== "" && !billImage.startsWith("http")) {
       return NextResponse.json(
@@ -132,6 +130,21 @@ export async function POST(req: Request) {
     if (data.invoicePdf && (typeof data.invoicePdf !== "string" || !data.invoicePdf.startsWith("http"))) {
       return NextResponse.json(
         { error: "Invalid invoicePdf URL" },
+        { status: 400, headers: corsHeaders }
+      );
+    }
+
+    // Run user existence check (if not already resolved) and duplicate IMEI check in parallel
+    const [user, existingOrder] = await Promise.all([
+      userAlreadyVerified
+        ? Promise.resolve({ id: userId })
+        : prisma.user.findUnique({ where: { id: userId }, select: { id: true } }),
+      prisma.order.findFirst({ where: { imeiNumber: imeiNumber } }),
+    ]);
+
+    if (!user) {
+      return NextResponse.json(
+        { error: "Invalid userId" },
         { status: 400, headers: corsHeaders }
       );
     }
@@ -157,8 +170,6 @@ export async function POST(req: Request) {
       ]
     };
 
-    // Check for duplicate IMEI
-    const existingOrder = await prisma.order.findFirst({ where: { imeiNumber: imeiNumber } });
     if (existingOrder) {
       // If something already exists for this IMEI, update its status automatically
       let newStatus: OrderStatus = existingOrder.orderStatus as OrderStatus;
@@ -302,12 +313,15 @@ export async function POST(req: Request) {
     if (order.userId) createChannels.push(`user-${order.userId}`);
     if (order.deliveryAgentId) createChannels.push(`agent-${order.deliveryAgentId}`);
     waitUntil(
-      emitRealtimeEvent(createChannels, "order:created", {
-        orderId: order.id,
-        orderNumber: order.orderId,
-        orderStatus: order.orderStatus,
-        status: orderWithStatus.status,
-      })
+      Promise.all([
+        emitRealtimeEvent(createChannels, "order:created", {
+          orderId: order.id,
+          orderNumber: order.orderId,
+          orderStatus: order.orderStatus,
+          status: orderWithStatus.status,
+        }),
+        CacheService.deleteAsync("orders_stats_v1"),
+      ])
     );
 
     return NextResponse.json({

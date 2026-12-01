@@ -38,7 +38,11 @@ async function handleOrderEdit(req: NextRequest, params: { id: string }) {
           ...(isObjectId ? [{ id }] : []),
           { orderId: id }
         ]
-      }
+      },
+      select: {
+        id: true,
+        deleted: true,
+      },
     });
 
     if (!existingOrder || existingOrder.deleted) {

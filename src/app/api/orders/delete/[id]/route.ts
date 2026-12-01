@@ -16,6 +16,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, Accept, x-agent-key, x-user-id',
 };
 import { NextRequest, NextResponse } from "next/server";
+import { waitUntil } from "@vercel/functions";
 
 function toJsonSafe(value: any) {
 	if (value === undefined) return null;
@@ -63,7 +64,8 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
 			data: { deleted: true },
 		});
 
-		await prisma.orderHistory.create({
+		waitUntil(
+			prisma.orderHistory.create({
 			data: {
 				orderId: existingOrder.orderId ?? existingOrder.id,
 				userId: existingOrder.userId ?? null,
@@ -76,7 +78,7 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
 				afterState: toJsonSafe(updated),
 				batchId: null,
 			},
-		});
+		}).catch((err: any) => console.error('Delete orderHistory log failed:', err)));
 
 		const response = NextResponse.json({ success: true, order: updated });
 		response.headers.set('Access-Control-Allow-Origin', '*');
