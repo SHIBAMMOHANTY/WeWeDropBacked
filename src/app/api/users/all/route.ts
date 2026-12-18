@@ -88,15 +88,15 @@ export async function GET(req: NextRequest) {
         state: true,
         pincode: true,
         serviceArea: true,
-        staffId: true,
+        numericId: true,
       },
     });
 
     const safeUsers = users.map((user: any) => ({
       ...user,
       role: user.role,
-      staffId: generateFormattedStaffId(user.role, user.id, user.staffId),
-      customId: generateFormattedStaffId(user.role, user.id, user.staffId),
+      staffId: generateFormattedStaffId(user.role, user.id, user.numericId ? String(user.numericId) : null),
+      customId: generateFormattedStaffId(user.role, user.id, user.numericId ? String(user.numericId) : null),
       avatar: user.avatar || ""
     }));
 
