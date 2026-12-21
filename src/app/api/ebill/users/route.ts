@@ -114,3 +114,60 @@ export async function PATCH(req: NextRequest) {
     );
   }
 }
+
+export async function PUT(req: NextRequest) {
+  try {
+    const { id, username, phone, email, password } = await req.json();
+    if (!id || !username || !phone) {
+      return NextResponse.json(
+        { success: false, error: 'id, username, and phone are required' },
+        { status: 400, headers: corsHeaders }
+      );
+    }
+    const cleanPhone = String(phone).replace(/\D/g, '').slice(-10);
+    const data: any = {
+      username: String(username).trim(),
+      phone: cleanPhone,
+      email: email ? String(email).trim() : null,
+    };
+    if (password && String(password).trim()) {
+      data.password = await bcrypt.hash(String(password).trim(), 10);
+    }
+    const user = await prisma.user.update({
+      where: { id },
+      data,
+      select: {
+        id: true,
+        username: true,
+        phone: true,
+        email: true,
+        role: true,
+        isActive: true,
+        createdAt: true,
+      },
+    });
+    return NextResponse.json({ success: true, user }, { headers: corsHeaders });
+  } catch (error: any) {
+    return NextResponse.json(
+      { success: false, error: error?.message || 'Failed to edit billing user' },
+      { status: 500, headers: corsHeaders }
+    );
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const { searchParams } = new URL(req.url);
+    const id = searchParams.get('id');
+    if (!id) {
+      return NextResponse.json({ success: false, error: 'User id required' }, { status: 400, headers: corsHeaders });
+    }
+    await prisma.user.delete({ where: { id } });
+    return NextResponse.json({ success: true }, { headers: corsHeaders });
+  } catch (error: any) {
+    return NextResponse.json(
+      { success: false, error: error?.message || 'Failed to delete billing user' },
+      { status: 500, headers: corsHeaders }
+    );
+  }
+}
