@@ -31,6 +31,7 @@ enum Role {
   REFURBISH_TEAM
   SELLING_TEAM
   FINANCE_TEAM
+  BILLING_USER
 }
 
 enum MembershipType {
