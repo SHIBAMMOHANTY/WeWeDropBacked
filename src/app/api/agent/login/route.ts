@@ -63,6 +63,7 @@ export async function POST(req: NextRequest) {
       "DELIVERY_AGENT",
       "REFURBISH_TEAM",
       "SELLING_TEAM",
+      "BILLING_USER",
       "SUPER_ADMIN",
       "ADMIN",
       "USER",
