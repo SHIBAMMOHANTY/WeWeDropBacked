@@ -64,7 +64,7 @@ export async function POST(req: NextRequest) {
 
     const users = await prisma.user.findMany({
       where: whereClause,
-      select: { id: true },
+      select: { id: true, pushToken: true },
     });
 
     if (users.length > 0) {
