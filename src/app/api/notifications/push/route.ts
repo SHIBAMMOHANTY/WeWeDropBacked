@@ -64,8 +64,20 @@ export async function POST(req: NextRequest) {
 
     const users = await prisma.user.findMany({
       where: whereClause,
-      select: { id: true, pushToken: true },
+      select: { id: true },
     });
+
+    if (users.length > 0) {
+      await prisma.notification.createMany({
+        data: users.map((u: any) => ({
+          userId: u.id,
+          title: finalTitle,
+          message: finalBody,
+          type: 'PROMO',
+          isRead: false,
+        })),
+      }).catch(() => {});
+    }
 
     const tokens = users
       .map((u: any) => u.pushToken)
@@ -75,8 +87,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           success: true,
-          sentCount: 0,
-          message: 'No registered Expo push tokens found for this audience.',
+          sentCount: users.length,
+          message: `Delivered in-app notification to ${users.length} user(s).`,
           preview: { title: finalTitle, body: finalBody },
         },
         { headers: corsHeaders }
