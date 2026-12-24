@@ -12,26 +12,34 @@ const corsHeaders = {
 
 const SHAYARI_OFFERS = [
   {
-    title: '🎄 Christmas Special • Doorstep Repair!',
-    body: 'Phone toota ho ya battery weak, ghar baithe hoga sab theek! Book 60-min pickup today & get ₹100 OFF!',
+    title: '💔 Ex ne dil toda? Phone mat todo!',
+    body: 'Aur agar toot hi gaya hai, toh 60 min me ghar se pickup kara lo! 😉',
   },
   {
-    title: '✨ Purana Phone Becho, Cash Pao!',
-    body: 'Waqt ke saath phone badalna zaroori hai, WePick WeDrop pe best price milna bhi zaroori hai! Instant doorstep valuation.',
+    title: '🔋 Battery 2% pe atak gayi?',
+    body: 'Zindagi aur phone dono ko boost chahiye! Doorstep battery change book karo.',
   },
   {
-    title: '🎁 Refurbished Deals • Festive Dhamaka!',
-    body: 'Naya jaisa phone, aadhi keemat mein! 6-month warranty ke saath aaj hi order karein WePick WeDrop par.',
+    title: '📱 Purana phone = Purani yaadein',
+    body: 'Yaadein rakho, phone becho! WePick WeDrop pe milega sabse best cash price. 💸',
   },
   {
-    title: '🚀 60-Minute Express Pickup & Drop!',
-    body: 'Service center ki line chhodo, WePick WeDrop ke saath ghar se hi phone jodo! Zero data risk, 100% genuine parts.',
+    title: '🍕 Pizza 30 min me, Phone repair 60 min me!',
+    body: 'Service center ki line me kyun lagna? Ghar baithe phone theek karao. 🚀',
   },
   {
-    title: '💝 VIP Pass Offer • Save More!',
-    body: 'Har repair aur pickup par extra bachat! Aaj hi VIP Pass activate karein aur paayein priority doorstep service.',
+    title: '👀 Screen pe crack, dil pe attack!',
+    body: 'Tension nahi, aaj hi doorstep display replacement book karo. 100% genuine parts!',
+  },
+  {
+    title: '🎁 Naya phone lena hai, budget tight hai?',
+    body: 'Certified Refurbished phones 6-month warranty ke saath—aadhi keemat me full swag! 😎',
   },
 ];
+
+export async function GET() {
+  return sendPushNotification({ mode: 'random_shayari', targetRole: 'ALL' });
+}
 
 export async function OPTIONS() {
   return NextResponse.json({}, { headers: corsHeaders });
@@ -39,7 +47,28 @@ export async function OPTIONS() {
 
 export async function POST(req: NextRequest) {
   try {
-    const { title, body, targetRole = 'ALL', mode = 'manual' } = await req.json();
+    const body = await req.json();
+    return sendPushNotification(body);
+  } catch (error: any) {
+    return NextResponse.json(
+      { success: false, error: error?.message || 'Invalid request' },
+      { status: 400, headers: corsHeaders }
+    );
+  }
+}
+
+async function sendPushNotification({
+  title,
+  body,
+  targetRole = 'ALL',
+  mode = 'manual',
+}: {
+  title?: string;
+  body?: string;
+  targetRole?: string;
+  mode?: string;
+}) {
+  try {
 
     let finalTitle = title;
     let finalBody = body;
