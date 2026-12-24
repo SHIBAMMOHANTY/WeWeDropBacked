@@ -102,6 +102,8 @@ export async function POST(req: NextRequest) {
     const messages = tokens.map((to: string) => ({
       to,
       sound: 'default',
+      channelId: 'default',
+      priority: 'high',
       title: finalTitle,
       body: finalBody,
       data: { type: 'promo', mode },
