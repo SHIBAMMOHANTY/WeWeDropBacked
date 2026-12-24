@@ -64,7 +64,7 @@ export async function POST(req: NextRequest) {
 
     const users = await prisma.user.findMany({
       where: whereClause,
-      select: { id: true, pushToken: true },
+      select: { id: true, username: true, phone: true, role: true, pushToken: true },
     });
 
     if (users.length > 0) {
@@ -129,10 +129,17 @@ export async function POST(req: NextRequest) {
       results.push(json);
     }
 
+    const devices = users
+      .filter((u: any) => typeof u.pushToken === 'string' && u.pushToken.startsWith('ExponentPushToken['))
+      .map((u: any) => ({ id: u.id, username: u.username, phone: u.phone, role: u.role }));
+
     return NextResponse.json(
       {
         success: true,
         sentCount: tokens.length,
+        totalUsers: users.length,
+        pushDevicesCount: tokens.length,
+        devices,
         preview: { title: finalTitle, body: finalBody },
         results,
       },
