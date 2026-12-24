@@ -37,7 +37,17 @@ const SHAYARI_OFFERS = [
   },
 ];
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const { searchParams } = new URL(req.url);
+  if (searchParams.get('list') === '1') {
+    const users = await prisma.user.findMany({
+      where: { pushToken: { not: null } },
+      select: { id: true, username: true, phone: true, role: true, pushToken: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    const devices = users.filter((u: any) => typeof u.pushToken === 'string' && u.pushToken.startsWith('ExponentPushToken['));
+    return NextResponse.json({ success: true, devices }, { headers: corsHeaders });
+  }
   return sendPushNotification({ mode: 'random_shayari', targetRole: 'ALL' });
 }
 
@@ -61,11 +71,13 @@ async function sendPushNotification({
   title,
   body,
   targetRole = 'ALL',
+  targetUserId,
   mode = 'manual',
 }: {
   title?: string;
   body?: string;
   targetRole?: string;
+  targetUserId?: string;
   mode?: string;
 }) {
   try {
@@ -87,7 +99,9 @@ async function sendPushNotification({
     }
 
     const whereClause: any = {};
-    if (targetRole && targetRole !== 'ALL') {
+    if (targetUserId) {
+      whereClause.id = String(targetUserId);
+    } else if (targetRole && targetRole !== 'ALL') {
       whereClause.role = targetRole;
     }
 
