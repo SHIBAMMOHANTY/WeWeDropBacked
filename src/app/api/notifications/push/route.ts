@@ -35,6 +35,26 @@ const SHAYARI_OFFERS = [
     title: '🎁 Naya phone lena hai, budget tight hai?',
     body: 'Certified Refurbished phones 6-month warranty ke saath—aadhi keemat me full swag! 😎',
   },
+  {
+    title: '😂 Dost ne pucha: "Phone naya hai?"',
+    body: 'Humne kaha: "Nahi bhai, WePick WeDrop se refurbish karaya hai—chamka diya ekdum!" ✨',
+  },
+  {
+    title: '🔌 Charger pakad ke baithna band karo!',
+    body: 'Agar phone sirf ICU (charging cable) pe zinda hai, toh aaj hi battery change book karo. ⚡',
+  },
+  {
+    title: '📸 Camera blur hai ya zindagi?',
+    body: 'Zindagi ka toh pata nahi, par phone ka camera 60 min me crystal clear ho jayega! 😍',
+  },
+  {
+    title: '💸 Jeb khali aur purana phone almari me?',
+    body: 'Almari se nikalo, cash pao! Instant doorstep valuation on WePick WeDrop. 🤑',
+  },
+  {
+    title: '🛵 Bahar dhoop/sardi hai, tum ghar raho!',
+    body: 'Humara pilot aayega, phone le jayega, aur chamka ke wapas de jayega! 🙌',
+  },
 ];
 
 export async function GET(req: NextRequest) {
