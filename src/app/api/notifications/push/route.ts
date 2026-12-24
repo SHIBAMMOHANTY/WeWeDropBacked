@@ -150,9 +150,6 @@ async function sendPushNotification({
       subtitle: 'WePick WeDrop • Express Doorstep',
       title: finalTitle,
       body: finalBody,
-      richContent: {
-        image: 'https://adminwepickwedrop.vercel.app/invoice-logo.jpg',
-      },
       data: { type: 'promo', mode },
     }));
 
