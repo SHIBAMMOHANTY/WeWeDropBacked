@@ -87,8 +87,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           success: true,
-          sentCount: users.length,
-          message: `Delivered in-app notification to ${users.length} user(s).`,
+          sentCount: 0,
+          totalUsers: users.length,
+          pushDevicesCount: 0,
+          inAppOnlyCount: users.length,
+          failedCount: 0,
+          message: `0 devices have push tokens yet. Delivered in-app notification to ${users.length} user(s).`,
           preview: { title: finalTitle, body: finalBody },
         },
         { headers: corsHeaders }
