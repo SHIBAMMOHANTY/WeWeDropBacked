@@ -12,48 +12,28 @@ const corsHeaders = {
 
 const SHAYARI_OFFERS = [
   {
+    title: '🎅 Santa toh gift dega, hum 60 min me phone!',
+    body: 'Christmas pe phone toot gaya? Ghar baithe repair karao! 🎄',
+  },
+  {
+    title: '🎄 Jingle Bells, Purana Phone Sells!',
+    body: 'Purana phone becho aur pao instant cash—Santa se bhi fast! 💸',
+  },
+  {
+    title: '❄️ Sardi me bahar kyun jana?',
+    body: 'Humara pilot ghar se phone pick karega, aur chamka ke dega! ✨',
+  },
+  {
     title: '💔 Ex ne dil toda? Phone mat todo!',
     body: 'Aur agar toot hi gaya hai, toh 60 min me ghar se pickup kara lo! 😉',
   },
   {
     title: '🔋 Battery 2% pe atak gayi?',
-    body: 'Zindagi aur phone dono ko boost chahiye! Doorstep battery change book karo.',
-  },
-  {
-    title: '📱 Purana phone = Purani yaadein',
-    body: 'Yaadein rakho, phone becho! WePick WeDrop pe milega sabse best cash price. 💸',
+    body: 'Zindagi aur phone dono ko boost chahiye! Doorstep battery change book karo. ⚡',
   },
   {
     title: '🍕 Pizza 30 min me, Phone repair 60 min me!',
-    body: 'Service center ki line me kyun lagna? Ghar baithe phone theek karao. 🚀',
-  },
-  {
-    title: '👀 Screen pe crack, dil pe attack!',
-    body: 'Tension nahi, aaj hi doorstep display replacement book karo. 100% genuine parts!',
-  },
-  {
-    title: '🎁 Naya phone lena hai, budget tight hai?',
-    body: 'Certified Refurbished phones 6-month warranty ke saath—aadhi keemat me full swag! 😎',
-  },
-  {
-    title: '😂 Dost ne pucha: "Phone naya hai?"',
-    body: 'Humne kaha: "Nahi bhai, WePick WeDrop se refurbish karaya hai—chamka diya ekdum!" ✨',
-  },
-  {
-    title: '🔌 Charger pakad ke baithna band karo!',
-    body: 'Agar phone sirf ICU (charging cable) pe zinda hai, toh aaj hi battery change book karo. ⚡',
-  },
-  {
-    title: '📸 Camera blur hai ya zindagi?',
-    body: 'Zindagi ka toh pata nahi, par phone ka camera 60 min me crystal clear ho jayega! 😍',
-  },
-  {
-    title: '💸 Jeb khali aur purana phone almari me?',
-    body: 'Almari se nikalo, cash pao! Instant doorstep valuation on WePick WeDrop. 🤑',
-  },
-  {
-    title: '🛵 Bahar dhoop/sardi hai, tum ghar raho!',
-    body: 'Humara pilot aayega, phone le jayega, aur chamka ke wapas de jayega! 🙌',
+    body: 'Service center ki line chhodo, ghar baithe phone theek karao. 🚀',
   },
 ];
 
