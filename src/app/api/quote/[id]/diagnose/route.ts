@@ -15,7 +15,38 @@ const diagnoseSchema = z.object({
   speakerIssue: z.boolean().optional(),
   chargingPortIssue: z.boolean().optional(),
   batteryHealth: z.number().min(0).max(100).optional(),
-});
+  // Extended Cashify diagnostic fields
+  canMakeCalls: z.boolean().optional(),
+  touchScreenWorking: z.boolean().optional(),
+  screenOriginal: z.boolean().optional(),
+  replacementScreen: z.boolean().optional(),
+  glassbroken: z.boolean().optional(),
+  heavyDiscoloration: z.boolean().optional(),
+  scratchOnScreen: z.boolean().optional(),
+  backGlassBroken: z.boolean().optional(),
+  bodyHeavyScratch: z.boolean().optional(),
+  minorBodyScratch: z.boolean().optional(),
+  dentBody: z.boolean().optional(),
+  cameraGlassBroken: z.boolean().optional(),
+  frontCameraIssue: z.boolean().optional(),
+  backCameraIssue: z.boolean().optional(),
+  wifiNotWorking: z.boolean().optional(),
+  bluetoothIssue: z.boolean().optional(),
+  volumeButtonIssue: z.boolean().optional(),
+  powerButtonIssue: z.boolean().optional(),
+  silentButtonIssue: z.boolean().optional(),
+  microphoneIssue: z.boolean().optional(),
+  audioReceiverIssue: z.boolean().optional(),
+  vibrationIssue: z.boolean().optional(),
+  proximitySensorIssue: z.boolean().optional(),
+  simNotWorking: z.boolean().optional(),
+  hasBox: z.boolean().optional(),
+  hasCharger: z.boolean().optional(),
+  hasBill: z.boolean().optional(),
+  isUnderWarranty: z.boolean().optional(),
+  deviceAgeMonths: z.number().min(0).optional(),
+  isPhoneRepaired: z.boolean().optional(),
+}).passthrough();
 
 export async function OPTIONS() {
   return jsonResponse(null, 204);
@@ -98,6 +129,7 @@ export async function PUT(
 
     // 4. Merge existing quote data with new diagnostic answers
     const mergedData = {
+      ...updates,
       brand: quote.brand,
       model: quote.model,
       storage: quote.storage,
@@ -137,6 +169,7 @@ export async function PUT(
     return jsonResponse({
       success: true,
       quote: updatedQuote,
+      calculation,
     });
   } catch (err: any) {
     console.error('Update Quote Diagnostics Error:', err);

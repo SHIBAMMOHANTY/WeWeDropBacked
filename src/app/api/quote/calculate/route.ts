@@ -97,13 +97,10 @@ export async function OPTIONS() {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    console.log("BACKEND CALCULATE PRICE REQUEST PATH: /api/quote/calculate");
-    console.log("REQUEST PAYLOAD:", JSON.stringify(body, null, 2));
-    
+
     // Validate request parameters
     const parseResult = calculateSchema.safeParse(body);
     if (!parseResult.success) {
-      console.log("CALCULATE API VALIDATION FAILED:", JSON.stringify(parseResult.error.format(), null, 2));
       return jsonResponse(
         {
           error: 'Validation failed',
@@ -118,7 +115,6 @@ export async function POST(req: Request) {
 
     // Process price estimation
     const calculation = await PricingService.calculateQuote(parseResult.data);
-    console.log("BACKEND CALCULATE PRICE RESPONSE:", JSON.stringify(calculation, null, 2));
     
     // Auto-save to Quote History if user is authenticated
     let quote = null;

@@ -1,22 +1,34 @@
 import { z } from 'zod';
 import { getAuthSession, jsonResponse } from '@/lib/api';
 import { prisma } from '@/lib/prisma';
+import { waitUntil } from '@vercel/functions';
+import { emitRealtimeEvent } from '@/lib/realtime';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const noStoreHeaders = { 'Cache-Control': 'no-store' };
+const brandCacheHeaders = { 'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=600' };
+
+function normalizeStorageLabel(raw: string): string {
+  const cleaned = String(raw || '').trim().toUpperCase().replace(/\s+/g, '');
+  // Normalize "8GB/256GB" or "256GB" consistently
+  return cleaned
+    .replace(/(\d+)(G|T)B?/g, (_, n, unit) => `${n}${unit === 'T' ? 'TB' : 'GB'}`)
+    .replace(/GBB/g, 'GB')
+    .replace(/TBB/g, 'TB');
+}
 
 const deviceSchema = z.object({
   brand: z.string().trim().min(1).max(100),
   model: z.string().trim().min(1).max(200),
   name: z.string().trim().min(1).max(240).optional().nullable(),
   storage: z.string().trim().min(1).max(30),
-  launchPrice: z.number().nonnegative(),
+  launchPrice: z.coerce.number().nonnegative().optional().default(0),
   launchDate: z.string().trim().max(30).optional().nullable(),
-  basePriceExcellent: z.number().nonnegative(),
-  basePriceGood: z.number().nonnegative(),
-  basePriceAverage: z.number().nonnegative(),
+  basePriceExcellent: z.coerce.number().nonnegative(),
+  basePriceGood: z.coerce.number().nonnegative().optional().default(0),
+  basePriceAverage: z.coerce.number().nonnegative().optional().default(0),
   isActive: z.boolean().optional()
 });
 const updateSchema = deviceSchema.partial().extend({ id: z.string().min(1) });
@@ -45,7 +57,7 @@ export async function GET(req: Request) {
         .map(([brand, deviceCount]) => ({ brand, deviceCount }))
         .filter((item) => Number(item.deviceCount) > 0)
         .sort((a, b) => a.brand.localeCompare(b.brand));
-      return jsonResponse({ success: true, brands }, 200, noStoreHeaders);
+      return jsonResponse({ success: true, brands }, 200, brandCacheHeaders);
     }
     const page = Math.max(1, Number(searchParams.get('page')) || 1); const limit = Math.min(100, Math.max(1, Number(searchParams.get('limit')) || 25));
     const where: any = { isDeleted: false };
@@ -56,23 +68,67 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  try { await requireAdmin(req); const input = deviceSchema.parse(await req.json());     const existingDevice = await prisma.deviceMaster.findFirst({
+  try {
+    await requireAdmin(req);
+    const input = deviceSchema.parse(await req.json());
+
+    const normalizedStorage = normalizeStorageLabel(input.storage);
+    const normalizedName = normalizeDeviceName(input.brand, input.model, input.name);
+    const basePriceGood =
+      input.basePriceGood > 0
+        ? input.basePriceGood
+        : Math.round(input.basePriceExcellent * 0.9);
+    const basePriceAverage =
+      input.basePriceAverage > 0
+        ? input.basePriceAverage
+        : Math.round(input.basePriceExcellent * 0.78);
+
+    const existingDevice = await prisma.deviceMaster.findFirst({
       where: {
-        isDeleted: false,
         brand: { equals: input.brand, mode: 'insensitive' },
         model: { equals: input.model, mode: 'insensitive' },
-        storage: { equals: input.storage, mode: 'insensitive' },
+        storage: { equals: normalizedStorage, mode: 'insensitive' },
       },
-      select: { id: true }
+      select: { id: true, isDeleted: true },
     });
 
-    if (existingDevice) {
+    if (existingDevice && !existingDevice.isDeleted) {
       return jsonResponse({ error: 'A device with this brand, model, and storage already exists' }, 409, noStoreHeaders);
     }
 
-    const normalizedName = normalizeDeviceName(input.brand, input.model, input.name);
-    const device = await prisma.deviceMaster.create({ data: { ...input, name: normalizedName, isActive: input.isActive ?? true } }); return jsonResponse({ success: true, device }, 201, noStoreHeaders); }
-  catch (error: any) { if (error instanceof z.ZodError) return jsonResponse({ error: 'Validation failed', details: error.errors }, 400, noStoreHeaders); if (error.code === 'P2002') return jsonResponse({ error: 'A device with this brand, model, and storage already exists' }, 409, noStoreHeaders); return jsonResponse({ error: error.message || 'Failed to create device' }, error.message === 'Forbidden' ? 403 : 500, noStoreHeaders); }
+    const payload = {
+      ...input,
+      storage: normalizedStorage,
+      name: normalizedName,
+      basePriceGood,
+      basePriceAverage,
+      isActive: input.isActive ?? true,
+      isDeleted: false,
+    };
+
+    // Restore soft-deleted record instead of failing with P2002 unique constraint error
+    const device = existingDevice?.isDeleted
+      ? await prisma.deviceMaster.update({
+          where: { id: existingDevice.id },
+          data: payload,
+        })
+      : await prisma.deviceMaster.create({ data: payload });
+
+    waitUntil(
+      emitRealtimeEvent('admin-dashboard', 'devices:updated', {
+        action: 'created',
+        deviceId: device.id,
+        brand: device.brand,
+        model: device.model,
+      })
+    );
+
+    return jsonResponse({ success: true, device }, 201, noStoreHeaders);
+  } catch (error: any) {
+    if (error instanceof z.ZodError) return jsonResponse({ error: 'Validation failed', details: error.errors }, 400, noStoreHeaders);
+    if (error.code === 'P2002') return jsonResponse({ error: 'A device with this brand, model, and storage already exists' }, 409, noStoreHeaders);
+    return jsonResponse({ error: error.message || 'Failed to create device' }, error.message === 'Forbidden' ? 403 : 500, noStoreHeaders);
+  }
 }
 
 export async function PATCH(req: Request) {
@@ -91,7 +147,7 @@ export async function PATCH(req: Request) {
 
     const nextBrand = data.brand ?? existing.brand;
     const nextModel = data.model ?? existing.model;
-    const nextStorage = data.storage ?? existing.storage;
+    const nextStorage = data.storage ? normalizeStorageLabel(data.storage) : existing.storage;
 
     const duplicate = await prisma.deviceMaster.findFirst({
       where: {
@@ -109,7 +165,18 @@ export async function PATCH(req: Request) {
     }
 
     const nextName = normalizeDeviceName(nextBrand, nextModel, data.name ?? undefined);
-    const device = await prisma.deviceMaster.update({ where: { id }, data: { ...data, name: nextName } });
+    const updatePayload: any = { ...data, storage: nextStorage, name: nextName };
+    if (data.basePriceExcellent && data.basePriceExcellent > 0) {
+      if (data.basePriceGood === 0) updatePayload.basePriceGood = Math.round(data.basePriceExcellent * 0.9);
+      if (data.basePriceAverage === 0) updatePayload.basePriceAverage = Math.round(data.basePriceExcellent * 0.78);
+    }
+    const device = await prisma.deviceMaster.update({ where: { id }, data: updatePayload });
+    waitUntil(
+      emitRealtimeEvent('admin-dashboard', 'devices:updated', {
+        action: 'updated',
+        deviceId: device.id,
+      })
+    );
     return jsonResponse({ success: true, device }, 200, noStoreHeaders);
   } catch (error: any) {
     if (error instanceof z.ZodError) return jsonResponse({ error: 'Validation failed', details: error.errors }, 400, noStoreHeaders);

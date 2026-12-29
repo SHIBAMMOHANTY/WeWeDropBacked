@@ -383,22 +383,28 @@ export function calculateReCommerceValuation(input: ValuationEngineInput): Valua
     };
   }
 
-  // 6. PRIORITY 4 & 5: Cumulative Page 2 & Page 3 Defect Deductions
+  // 6. PRIORITY 4 & 5: Cumulative Page 2 & Page 3 Defect Deductions (Compounding Cashify Model)
   const appliedDeductions: AppliedDeduction[] = [];
   let totalDeductions = 0;
   let runningQuote = depreciatedBaseValue;
 
+  // Apply Warranty/Out-of-Warranty first if present (Stage 1 multiplier)
+  const warrantyKeys = ['NO_WARRANTY', 'NO_GST_BILL', 'NO_BOX_OR_ORIGINAL_BILL', 'NO_BOX_BILL'];
+  const hasWarrantyPenalty = rawKeys.some(k => warrantyKeys.includes(k));
+  if (hasWarrantyPenalty) {
+    const warrantyPct = isApple ? 25.58 : 23.87;
+    const warrantyPenalty = Math.round((runningQuote * warrantyPct) / 100);
+    appliedDeductions.push({ fault: 'OUT_OF_WARRANTY_OR_NO_BILL', penalty: warrantyPenalty });
+    totalDeductions += warrantyPenalty;
+    runningQuote = Math.max(0, runningQuote - warrantyPenalty);
+  }
+
   const normalizedDefects: string[] = [];
   const hasBothCamsDead = rawKeys.includes('BOTH_CAMERAS_FAULT');
   let hasSimSlotDeducted = false;
-  let hasWarrantyOrBillDeducted = false;
 
   for (const defectKey of rawKeys) {
-    // Single deduction for Out of Warranty / No GST Bill (they represent the same state)
-    if (['NO_WARRANTY', 'NO_GST_BILL', 'NO_BOX_OR_ORIGINAL_BILL', 'NO_BOX_BILL'].includes(defectKey)) {
-      if (hasWarrantyOrBillDeducted) continue;
-      hasWarrantyOrBillDeducted = true;
-    }
+    if (warrantyKeys.includes(defectKey)) continue;
     // If both cameras dead, skip single camera faults (prevents double deduction)
     if (hasBothCamsDead && ['CAMERA_FAULT', 'FRONT_CAMERA_FAULT', 'BACK_CAMERA_FAULT'].includes(defectKey)) {
       continue;
@@ -424,7 +430,7 @@ export function calculateReCommerceValuation(input: ValuationEngineInput): Valua
         penalty = Math.min(runningQuote, cfg.flatCutMidTier);
       } else {
         const percent = isApple ? cfg.percentApple : cfg.percentAndroid;
-        penalty = Math.round((depreciatedBaseValue * percent) / 100);
+        penalty = Math.min(runningQuote, Math.round((runningQuote * percent) / 100));
       }
 
       let faultLabel = defectKey;
@@ -444,9 +450,24 @@ export function calculateReCommerceValuation(input: ValuationEngineInput): Valua
     }
   }
 
-  // 7. Excessive Defects Rejection Check
+  // 7. Guaranteed Dynamic Minimum Floor (Never Negative, ranges ₹750 - ₹1,600+ based on tier)
+  let minFloor = 1160;
+  if (isApple) {
+    minFloor = Math.max(1600, Math.round(depreciatedBaseValue * 0.0734));
+  } else if (depreciatedBaseValue < 8000) {
+    minFloor = 750; // Ultra budget floor
+  } else if (depreciatedBaseValue <= 25000) {
+    minFloor = 1160; // Mid-tier / Budget Android floor
+  } else {
+    minFloor = Math.max(1600, Math.round(depreciatedBaseValue * 0.0554)); // Flagship Android floor
+  }
+
+  // 8. Excessive Defects Rejection Check
   const modelDisplay = friendlyModelName || modelCode;
-  const isExcessiveDefects = totalDeductions >= depreciatedBaseValue * 0.82 || normalizedDefects.length >= 5;
+  const isExcessiveDefects =
+    runningQuote <= 0 ||
+    normalizedDefects.length >= 7 ||
+    (normalizedDefects.length >= 5 && runningQuote < minFloor * 0.5);
 
   if (isExcessiveDefects) {
     return {
@@ -471,20 +492,8 @@ export function calculateReCommerceValuation(input: ValuationEngineInput): Valua
     };
   }
 
-  // 8. Guaranteed Dynamic Minimum Floor (Never Negative, ranges ₹750 - ₹1,160+ based on tier)
-  let minFloor = 1160;
-  if (isApple) {
-    minFloor = Math.max(1600, Math.round(depreciatedBaseValue * 0.0734));
-  } else if (depreciatedBaseValue < 8000) {
-    minFloor = 750; // Ultra budget floor
-  } else if (depreciatedBaseValue <= 25000) {
-    minFloor = 1160; // Mid-tier / Budget Android floor
-  } else {
-    minFloor = Math.max(1600, Math.round(depreciatedBaseValue * 0.0554)); // Flagship Android floor
-  }
-
   // Raw quote clamped to minimum floor (guaranteed never negative or zero)
-  const rawFinalQuote = Math.max(minFloor, depreciatedBaseValue - totalDeductions);
+  const rawFinalQuote = Math.max(minFloor, runningQuote);
   const finalCashQuote = Math.round(rawFinalQuote / 10) * 10;
 
   // Adjust total deductions to reflect actual payout

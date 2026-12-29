@@ -14,7 +14,6 @@ const searchResponseHeaders = {
   ...corsHeaders,
   'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
 };
-import { getCashifyPrice } from '@/lib/cashify-scraper';
 
 function normalizeQuery(q: string): string {
   return q.toLowerCase()
@@ -381,52 +380,12 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // ─── 5. Enrich results with Cashify resale prices (parallel, 10s timeout) ───
-    if (results.length > 0) {
-      try {
-        const cashifyResults = await Promise.allSettled(
-          results.slice(0, 10).map(async (r) => {
-            // Strip storage from model string e.g. "POCO X8 Pro (256GB)" → "POCO X8 Pro"
-            const cleanModel = r.model
-              .replace(/\s*\(\d+\s*(?:GB|TB)\)/i, '')
-              .replace(/\s*\d+\s*(?:GB|TB)/i, '')
-              .trim();
-            const storage = r.model.match(/(\d+\s*(?:GB|TB))/i)?.[1] || '128GB';
-
-            const cashify = await Promise.race([
-              getCashifyPrice(r.brand, cleanModel, storage, 'good', {
-                launchPrice: r.mrp || r.price,
-              }),
-              new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
-            ]);
-
-            return {
-              id: r.id,
-              cashifyResalePrice: (cashify && typeof cashify === 'object' && cashify.price) ? cashify.price : null,
-              cashifySource: (cashify && typeof cashify === 'object') ? cashify.source : null,
-            };
-          })
-        );
-
-        // Merge Cashify prices back into results
-        results = results.map((r) => {
-          const match = cashifyResults.find(
-            (cr) => cr.status === 'fulfilled' && (cr.value as any)?.id === r.id
-          );
-          if (match && match.status === 'fulfilled' && match.value) {
-            return {
-              ...r,
-              cashifyResalePrice: (match.value as any).cashifyResalePrice,
-              cashifySource:      (match.value as any).cashifySource,
-            };
-          }
-          return { ...r, cashifyResalePrice: null, cashifySource: null };
-        });
-      } catch (e) {
-        console.warn('[SearchAPI] Cashify enrichment failed:', e);
-        // results stay unchanged — cashifyResalePrice will just be null
-      }
-    }
+    // ─── 5. Attach resale price directly from MongoDB results ───
+    results = results.map((r) => ({
+      ...r,
+      cashifyResalePrice: r.price ?? null,
+      cashifySource: r.price ? 'database' : null,
+    }));
 
     if (results.length > 0) {
       await CacheService.setAsync(cacheKey, results, 1800);

@@ -167,7 +167,7 @@ function estimateDynamicMSRP(brand?: string, model?: string, storage?: string): 
   const b = (brand || '').toLowerCase();
   const m = (model || '').toLowerCase();
   const s = (storage || '').toLowerCase();
-  
+
   let baseMSRP = 25000;
 
   if (b.includes('apple') || m.includes('iphone')) {
@@ -289,61 +289,66 @@ export class PricingService {
      * ==========================================================
      */
 
-    const device =
-      await prisma.deviceMaster.findFirst({
-        where: {
-          brand: {
-            equals: brandStr,
-            mode: 'insensitive',
-          },
+          const storageCompact = storageStr.replace(/\s+/g, '');
+          const storageSpaced = storageCompact.replace(/(\d+)(GB|TB)/i, '$1 $2');
 
-          OR: [
-            {
-              model: {
-                equals: exactModel,
-                mode: 'insensitive',
-              },
-            },
-            {
-              model: {
-                equals: exactCleanedModel,
-                mode: 'insensitive',
-              },
-            },
-            {
-              model: {
-                equals: exactBrandPrefixedModel,
-                mode: 'insensitive',
-              },
-            },
-            {
-              model: {
-                contains: exactCleanedModel,
-                mode: 'insensitive',
-              },
-            },
-          ],
+          const storageFilter = {
+            OR: [
+              { storage: { equals: storageStr, mode: 'insensitive' as const } },
+              { storage: { equals: storageCompact, mode: 'insensitive' as const } },
+              { storage: { contains: `/${storageCompact}`, mode: 'insensitive' as const } },
+              { storage: { contains: `/${storageSpaced}`, mode: 'insensitive' as const } },
+              { storage: { contains: storageCompact, mode: 'insensitive' as const } },
+            ],
+          };
 
-          storage: {
-            equals: storageStr,
-            mode: 'insensitive',
-          },
+            // Prefer exact model match before partial `contains` (prevents "iPhone 17 pro" matching "iPhone 17 pro Max")
+            const exactDevice = await prisma.deviceMaster.findFirst({
+              where: {
+                brand: { equals: brandStr, mode: 'insensitive' },
+                AND: [
+                  {
+                    OR: [
+                      { model: { equals: exactModel, mode: 'insensitive' } },
+                      { model: { equals: exactCleanedModel, mode: 'insensitive' } },
+                      { model: { equals: exactBrandPrefixedModel, mode: 'insensitive' } },
+                    ],
+                  },
+                  storageFilter,
+                ],
+                isActive: true,
+              },
+            });
 
-          isActive: true,
-        },
-      });
+            const device =
+              exactDevice ??
+              (await prisma.deviceMaster.findFirst({
+                where: {
+                  brand: { equals: brandStr, mode: 'insensitive' },
+                  AND: [
+                    { model: { contains: exactCleanedModel, mode: 'insensitive' } },
+                    storageFilter,
+                  ],
+                  isActive: true,
+                },
+          }));
 
     if (device) {
       /*
        * DeviceMaster contains an actual admin-managed
-       * condition price, so this is already condition-specific.
+       * condition price; fallback to Excellent * condition ratio if Good/Average is 0.
        */
-      basePriceExcellent =
-        condition === 'excellent'
-          ? device.basePriceExcellent
-          : condition === 'good'
-            ? device.basePriceGood
-            : device.basePriceAverage;
+      if (condition === 'excellent') {
+        basePriceExcellent = device.basePriceExcellent;
+      } else if (condition === 'good') {
+        basePriceExcellent = device.basePriceGood > 0
+          ? device.basePriceGood
+          : Math.round(device.basePriceExcellent * 0.90);
+      } else {
+        basePriceExcellent = device.basePriceAverage > 0
+          ? device.basePriceAverage
+          : Math.round(device.basePriceExcellent * 0.78);
+      }
 
       hasConditionSpecificDatabasePrice = true;
 
@@ -380,6 +385,41 @@ export class PricingService {
       priceSource = 'estimate';
       hasRequestBasePrice = true;
       console.log(`[PricingService] Using client request basePrice: ₹${basePriceExcellent}`);
+    }
+
+    /*
+     * ==========================================================
+     * STEP 2 — DEVICE COLLECTION FALLBACK (MongoDB `Device` + `CurrentPrice`)
+     * ==========================================================
+     */
+    if (!basePriceExcellent) {
+      const dbDevice = await prisma.device.findFirst({
+        where: {
+          brand: { equals: brandStr, mode: 'insensitive' },
+          OR: [
+            { model: { equals: exactModel, mode: 'insensitive' } },
+            { model: { equals: exactCleanedModel, mode: 'insensitive' } },
+            { model: { contains: exactCleanedModel, mode: 'insensitive' } },
+          ],
+          storage: { equals: storageStr, mode: 'insensitive' },
+        },
+        include: { currentPrices: true },
+      });
+
+      if (dbDevice) {
+        const storedPrice = dbDevice.currentPrices?.[0]?.price;
+        if (storedPrice && storedPrice > 0) {
+          basePriceExcellent = storedPrice;
+          isCurrentMarketPrice = true;
+          priceSource = 'database';
+        } else if (dbDevice.launchPrice && dbDevice.launchPrice > 0) {
+          const y = dbDevice.releaseDate ? parseInt(dbDevice.releaseDate.split('-')[0], 10) : 2024;
+          const ageYears = Math.max(0, new Date().getFullYear() - (isNaN(y) ? 2024 : y));
+          basePriceExcellent = Math.round(dbDevice.launchPrice * getDepreciationRate(brandStr, modelStr, ageYears));
+          priceSource = 'database';
+        }
+        launchPrice = data.launchPrice || dbDevice.launchPrice || basePriceExcellent;
+      }
     }
 
     if (!basePriceExcellent && data.launchPrice && data.launchPrice > 0) {
@@ -528,20 +568,72 @@ export class PricingService {
       amount: number;
     }[] = [];
 
+    /*
+     * ==========================================================
+     * STAGE 1 — WARRANTY & AGE MULTIPLIER (Applied BEFORE Defects)
+     * ==========================================================
+     */
+    const ageStr = (data.deviceAge || '').toLowerCase();
+    const ageMonths = data.deviceAgeMonths ?? 0;
+    const isOutofWarranty = Boolean(
+      data.isUnderWarranty === false ||
+      data.hasBill === false ||
+      ageStr.includes('above') ||
+      ageStr.includes('1-2y') ||
+      ageStr.includes('11') ||
+      ageMonths > 11
+    );
+
+    let ageWarrantyMultiplier = 1.0;
+    let ageWarrantyLabel = '';
+    if (isOutofWarranty) {
+      ageWarrantyMultiplier = isApple ? 0.7442 : 0.7613;
+      ageWarrantyLabel = 'Out of Warranty / No Valid GST Bill';
+    } else if (
+      ageStr.includes('6to11') ||
+      ageStr.includes('6-11') ||
+      (ageMonths > 6 && ageMonths <= 11)
+    ) {
+      ageWarrantyMultiplier = isApple ? 0.8715 : 0.8470;
+      ageWarrantyLabel = 'Device Age 6-11 Months';
+    } else if (
+      ageStr.includes('3to6') ||
+      ageStr.includes('3-6') ||
+      (ageMonths > 3 && ageMonths <= 6)
+    ) {
+      ageWarrantyMultiplier = isApple ? 0.8881 : 0.8717;
+      ageWarrantyLabel = 'Device Age 3-6 Months';
+    }
+
+    const effectiveBasePrice = Math.round(basePrice * ageWarrantyMultiplier);
+    if (ageWarrantyLabel && effectiveBasePrice < basePrice) {
+      deductions.push({
+        label: ageWarrantyLabel,
+        amount: basePrice - effectiveBasePrice,
+      });
+    }
+
+    let runningQuote = effectiveBasePrice;
+    let defectCount = 0;
+
     const deduct = (
       label: string,
-      pct: number
+      pct: number,
+      maxFlat?: number
     ) => {
-      const amount =
-        Math.round(
-          basePrice * pct
-        );
+      let amount = Math.round(runningQuote * pct);
+      if (maxFlat && amount > maxFlat) {
+        amount = maxFlat;
+      }
+      amount = Math.min(runningQuote, amount);
 
       if (amount > 0) {
         deductions.push({
           label,
           amount,
         });
+        runningQuote = Math.max(0, runningQuote - amount);
+        defectCount += 1;
       }
     };
 
@@ -613,15 +705,15 @@ export class PricingService {
      */
     if (data.touchScreenWorking === false || data.touchIssue) {
       let touchRetainRatio = 0.33; // Default ~67% deduction
-      if (isApple && basePrice > 50000) {
+      if (isApple && effectiveBasePrice > 50000) {
         touchRetainRatio = 0.4941; // ~50.6% retained for premium Apple flagship
-      } else if (basePrice < 8000) {
+      } else if (effectiveBasePrice < 8000) {
         touchRetainRatio = 0.52; // Budget retain floor
-      } else if (basePrice <= 23000) {
+      } else if (effectiveBasePrice <= 23000) {
         touchRetainRatio = 0.356; // Mid-range ~64.4% deduction
       }
 
-      const finalTouchQuote = Math.round((basePrice * touchRetainRatio) / 10) * 10;
+      const finalTouchQuote = Math.round((effectiveBasePrice * touchRetainRatio) / 10) * 10;
       const deductionAmount = Math.max(0, basePrice - finalTouchQuote);
 
       return {
@@ -645,13 +737,13 @@ export class PricingService {
      */
     if (data.replacementScreen || data.screenOriginal === false) {
       let nonOriginalRetainRatio = 0.534; // ~46.6% deduction
-      if (isApple && basePrice > 50000) {
+      if (isApple && effectiveBasePrice > 50000) {
         nonOriginalRetainRatio = 0.6266; // ~37.34% deduction for premium Apple flagship
-      } else if (basePrice <= 23000) {
+      } else if (effectiveBasePrice <= 23000) {
         nonOriginalRetainRatio = 0.5621; // ~43.8% deduction for mid-range
       }
 
-      const finalNonOriginalQuote = Math.round((basePrice * nonOriginalRetainRatio) / 10) * 10;
+      const finalNonOriginalQuote = Math.round((effectiveBasePrice * nonOriginalRetainRatio) / 10) * 10;
       const deductionAmount = Math.max(0, basePrice - finalNonOriginalQuote);
 
       return {
@@ -683,35 +775,37 @@ export class PricingService {
     }
 
     /*
-     * SCREEN COSMETIC DEFECTS
+     * SCREEN COSMETIC DEFECTS (Group Dominant)
      */
     if (data.glassbroken || data.screenCracked || data.screenGlassBroken) {
       deduct('Glass Broken / Cracked', isApple ? 0.2920 : 0.3761);
     } else if (data.heavyDiscoloration || data.screenIssue || data.deadSpots || data.screenLines || data.screenSpots || data.screenShadow) {
       const isHeavySpot = Boolean(data.heavyDiscoloration || data.deadSpots || data.screenSpots);
-      deduct(isHeavySpot ? 'Heavy Dead Spot / Screen Discoloration' : 'Display Lines / Minor Screen Spots', isHeavySpot ? (isApple ? 0.40 : 0.388) : (isApple ? 0.18 : 0.1264));
+      deduct(
+        isHeavySpot ? 'Heavy Dead Spot / Screen Discoloration' : 'Display Lines / Minor Screen Spots',
+        isHeavySpot ? (isApple ? 0.36 : 0.388) : (isApple ? 0.18 : 0.1264)
+      );
     } else if (data.scratchOnScreen) {
       deduct('Scratch on Screen', isApple ? 0.06 : 0.0512);
     }
 
     /*
-     * BODY
+     * BODY & FRAME (Group Dominant + Tier-Calibrated)
      */
-
     if (data.backGlassBroken) {
       deduct('Back Glass Broken', isApple ? 0.32 : 0.20);
     }
 
     if (data.bodyDamage || data.dentBody) {
-      deduct('Body Dents / Bent Frame', isApple ? 0.28 : 0.25);
+      deduct('Body Dents / Bent Frame', isApple ? 0.1797 : 0.1250);
     } else if (data.bodyHeavyScratch || data.heavyScratchBody) {
-      deduct('Heavy Body Scratches', 0.12);
+      deduct('Heavy Body Scratches', isApple ? 0.1397 : 0.1031);
     } else if (data.minorBodyScratch) {
       deduct('Minor Body Scratches', isApple ? 0.06 : 0.0512);
     }
 
     if (data.cameraGlassBroken || data.cameraGlassCrack) {
-      deduct('Camera Glass Broken', isApple ? 0.128 : 0.1264);
+      deduct('Camera Glass Broken', isApple ? 0.0439 : 0.0867, 3500);
     }
 
     if (data.isPhoneRepaired || data.phoneRepaired) {
@@ -719,104 +813,79 @@ export class PricingService {
     }
 
     /*
-     * CAMERAS
+     * CAMERAS (Calibrated Apple vs Android)
      */
-
     if (data.frontCameraIssue && data.backCameraIssue) {
-      deduct('Front + Back Camera Not Working', 0.55);
+      deduct('Front + Back Camera Not Working', isApple ? 0.1233 : 0.2060);
     } else if (data.backCameraIssue || data.cameraIssue) {
-      deduct('Back Camera Not Working', isApple ? 0.128 : 0.1264);
+      deduct('Back Camera Not Working', isApple ? 0.0733 : 0.1195);
     } else if (data.frontCameraIssue) {
-      deduct('Front Camera Not Working', isApple ? 0.128 : 0.1264);
+      deduct('Front Camera Not Working', isApple ? 0.0500 : 0.0867);
     }
 
     /*
-     * FUNCTIONAL
+     * FUNCTIONAL & BIOMETRICS (Repair-Cost Capped for Small Parts)
      */
-
-    if (data.fingerprintIssue || data.faceIdIssue) {
-      deduct('Biometrics / Face ID Faulty', 0.35);
+    if (data.faceIdIssue) {
+      deduct('Face ID / Biometrics Faulty', isApple ? 0.2197 : 0.2471);
+    } else if (data.fingerprintIssue) {
+      deduct('Fingerprint Sensor Faulty', isApple ? 0.0197 : 0.2363);
     }
 
     if (data.wifiNotWorking || data.bluetoothIssue) {
-      deduct('Wi-Fi / Bluetooth Not Working', 0.35);
+      deduct('Wi-Fi / Bluetooth Not Working', isApple ? 0.3197 : 0.3491);
     }
 
-    if (data.speakerIssue || data.audioReceiverIssue || data.microphoneIssue || data.vibrationIssue) {
-      deduct('Speaker / Mic / Earpiece Faulty', 0.25);
+    if (data.speakerIssue || data.audioReceiverIssue) {
+      deduct('Speaker / Earpiece Faulty', isApple ? 0.0413 : 0.0911, 3500);
+    }
+
+    if (data.microphoneIssue) {
+      deduct('Microphone Faulty', isApple ? 0.0248 : 0.0540, 2500);
+    }
+
+    if (data.vibrationIssue) {
+      deduct('Vibrator Faulty', isApple ? 0.0248 : 0.0540, 2500);
     }
 
     if (data.volumeButtonIssue || data.silentButtonIssue || data.powerButtonIssue) {
-      deduct('Physical Buttons Faulty', 0.25);
+      deduct('Physical Buttons Faulty', isApple ? 0.0248 : 0.0540, 2500);
     }
 
     if (data.chargingPortIssue) {
-      deduct('Charging Port Faulty', 0.25);
+      deduct('Charging Port Faulty', isApple ? 0.0413 : 0.0911, 3500);
     }
 
     if (data.proximitySensorIssue) {
-      deduct('Proximity Sensor Not Working', 0.10);
+      deduct('Proximity Sensor Not Working', isApple ? 0.0496 : 0.0732, 3000);
     }
 
     /*
      * BATTERY
      */
-
     const batteryHealth = data.batteryHealth ?? 100;
     if (batteryHealth < 80) {
-      deduct('Battery Health < 80%', 0.128);
+      deduct('Battery Health < 80%', isApple ? 0.0560 : 0.0430);
     } else if (batteryHealth < 90) {
-      deduct('Battery Health 80–90%', 0.05);
+      deduct('Battery Health 80–90%', isApple ? 0.0306 : 0.0200);
     }
 
     /*
-     * ACCESSORIES & DOCUMENTATION
+     * ACCESSORIES (Calibrated & Capped)
      */
-
     if (data.hasChargerAndBox === false || (data.hasBox === false && data.hasCharger === false)) {
-      deduct('Missing Original Box & Charger', 0.10);
+      deduct('Missing Original Box & Charger', 0.08, 3000);
     } else if (data.hasBox === false) {
-      deduct('Missing Original Box', 0.05);
+      deduct('Missing Original Box', 0.04, 1500);
     } else if (data.hasCharger === false) {
-      deduct('Missing Original Charger', 0.05);
-    }
-
-    // Single Out of Warranty / Missing GST Bill Check (Prevents Double Deduction)
-    const isOutofWarranty = Boolean(
-      data.isUnderWarranty === false ||
-      data.hasBill === false ||
-      (data.deviceAge || '').toLowerCase().includes('above') ||
-      (data.deviceAge || '').toLowerCase().includes('1-2y') ||
-      (data.deviceAge || '').toLowerCase().includes('11') ||
-      (data.deviceAgeMonths ?? 0) > 11
-    );
-
-    if (isOutofWarranty) {
-      deduct('Out of Warranty / No Valid GST Bill', isApple ? 0.2558 : 0.2387);
-    } else {
-      const ageStr = (data.deviceAge || '').toLowerCase();
-      const ageMonths = data.deviceAgeMonths ?? 0;
-      if (
-        ageStr.includes('6to11') ||
-        ageStr.includes('6-11') ||
-        (ageMonths > 6 && ageMonths <= 11)
-      ) {
-        deduct('Device Age 6-11 Months', isApple ? 0.1285 : 0.1530);
-      } else if (
-        ageStr.includes('3to6') ||
-        ageStr.includes('3-6') ||
-        (ageMonths > 3 && ageMonths <= 6)
-      ) {
-        deduct('Device Age 3-6 Months', isApple ? 0.1119 : 0.1283);
-      }
+      deduct('Missing Original Charger', 0.04, 1500);
     }
 
     /*
      * ==========================================================
-     * FINAL
+     * FINAL (Dynamic Segment Floor + Excessive Defect Gate)
      * ==========================================================
      */
-
     const totalDeduction = deductions.reduce(
       (sum, item) => sum + item.amount,
       0
@@ -827,11 +896,22 @@ export class PricingService {
       0
     );
 
-    // Check for excessive defects (price drops too low, negative value, or multiple severe issues)
+    let minFloor = 1160;
+    if (isApple) {
+      minFloor = Math.max(1600, Math.round(effectiveBasePrice * 0.0734));
+    } else if (effectiveBasePrice < 8000) {
+      minFloor = 750;
+    } else if (effectiveBasePrice <= 25000) {
+      minFloor = 1160;
+    } else {
+      minFloor = Math.max(1600, Math.round(effectiveBasePrice * 0.0554));
+    }
+
+    // Reject only when device has severe/excessive compound damage
     const isExcessive =
-      (basePrice - totalDeduction + totalBonus) <= 0 ||
-      totalDeduction >= basePrice * 0.78 ||
-      deductions.length >= 5;
+      (runningQuote + totalBonus) <= 0 ||
+      defectCount >= 7 ||
+      (defectCount >= 5 && runningQuote < minFloor * 0.5);
 
     if (isExcessive) {
       return {
@@ -858,18 +938,7 @@ export class PricingService {
       };
     }
 
-    let minFloor = 1160;
-    if (isApple) {
-      minFloor = Math.max(1600, Math.round(basePrice * 0.0734));
-    } else if (basePrice < 8000) {
-      minFloor = 750;
-    } else if (basePrice <= 25000) {
-      minFloor = 1160;
-    } else {
-      minFloor = Math.max(1600, Math.round(basePrice * 0.0554));
-    }
-
-    const rawEstimated = Math.max(minFloor, Math.round((basePrice - totalDeduction + totalBonus) / 10) * 10);
+    const rawEstimated = Math.max(minFloor, Math.round((runningQuote + totalBonus) / 10) * 10);
     const estimatedPrice = Math.min(basePrice, rawEstimated);
 
     console.log(

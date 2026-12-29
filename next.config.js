@@ -11,7 +11,11 @@ const nextConfig = {
   experimental: {
     serverComponentsExternalPackages: ['pdfkit'],
     outputFileTracingIncludes: {
-      '/api/**/*': ['./node_modules/pdfkit/**/*'],
+      '/api/invoice/**/*': ['./node_modules/pdfkit/**/*'],
+      '/api/quote/create': ['./node_modules/pdfkit/**/*'],
+    },
+    outputFileTracingExcludes: {
+      '*': ['./tests/**/*', './scripts/**/*', './.git/**/*'],
     },
   },
   async headers() {

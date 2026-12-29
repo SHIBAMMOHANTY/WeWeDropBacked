@@ -3,6 +3,8 @@ import { jsonResponse, getAuthSession, buildPagination } from '@/lib/api';
 import { prisma } from '@/lib/prisma';
 import { PricingService } from '@/services/pricing.service';
 import { sendInvoiceWhatsApp, sendMobileSaleConfirmationWhatsApp } from '@/lib/invoice';
+import { waitUntil } from '@vercel/functions';
+import { emitRealtimeEvent } from '@/lib/realtime';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -452,10 +454,12 @@ export async function POST(req: Request) {
         },
       });
 
-      // 1. WhatsApp Dispatch: Combined Batch Receipt PDF to Dealer / Partner
-      try {
-        const targetDealerPhone = body.dealerPhone || (isDealer ? (contactNumber || body.customerPhone) : null);
-        if (targetDealerPhone) {
+      // 1 & 2. Background WhatsApp Dispatch + Real-time Event via waitUntil (zero response delay)
+      const bgTasks: Promise<any>[] = [];
+
+      const targetDealerPhone = body.dealerPhone || (isDealer ? (contactNumber || body.customerPhone) : null);
+      if (targetDealerPhone) {
+        bgTasks.push(
           sendInvoiceWhatsApp({
             ...quote,
             contactNumber: targetDealerPhone,
@@ -464,39 +468,42 @@ export async function POST(req: Request) {
             finalPrice: finalAmount,
             totalAmount: finalAmount,
             forceDispatch: true,
-          }).then((res: any) => {
-            console.log(`✅ [Backend Auto-Dispatch] Dealer Invoice sent to ${targetDealerPhone}:`, res?.whatsappDispatched || res?.success);
           }).catch((err: any) => {
             console.warn(`⚠️ [Backend Auto-Dispatch] Dealer Invoice error:`, err?.message);
-          });
-        }
-      } catch (dealerErr) {
-        console.warn('⚠️ [Backend Auto-Dispatch] Dealer Invoice exception:', dealerErr);
+          })
+        );
       }
 
-      // 2. WhatsApp Dispatch: Individual Sale Confirmation to Each Customer
-      try {
-        formattedDevices.forEach((dev: any, devIdx: number) => {
-          const targetCustPhone = dev.customerPhone || dev.customer?.phone || contactNumber;
-          const targetCustName = dev.customerName || dev.customer?.name || 'Valued Customer';
-          const targetModel = `${dev.brand ? dev.brand + ' ' : ''}${dev.model}`.trim() || 'Handset';
-          const targetImei = dev.imei && dev.imei !== 'N/A' ? dev.imei : 'Verified Checks Passed';
+      formattedDevices.forEach((dev: any, devIdx: number) => {
+        const targetCustPhone = dev.customerPhone || dev.customer?.phone || contactNumber;
+        const targetCustName = dev.customerName || dev.customer?.name || 'Valued Customer';
+        const targetModel = `${dev.brand ? dev.brand + ' ' : ''}${dev.model}`.trim() || 'Handset';
+        const targetImei = dev.imei && dev.imei !== 'N/A' ? dev.imei : 'Verified Checks Passed';
 
-          if (targetCustPhone) {
+        if (targetCustPhone) {
+          bgTasks.push(
             sendMobileSaleConfirmationWhatsApp({
               phone: targetCustPhone,
               customerName: targetCustName,
               deviceModel: targetModel,
               imei: targetImei,
-            }).then((res: any) => {
-              console.log(`✅ [Backend Auto-Dispatch] sale_confirmation sent to Device #${devIdx + 1} customer (${targetCustPhone}):`, res.success);
             }).catch((err: any) => {
               console.warn(`⚠️ [Backend Auto-Dispatch] sale_confirmation error for Device #${devIdx + 1}:`, err?.message);
-            });
-          }
-        });
-      } catch (custErr) {
-        console.warn('⚠️ [Backend Auto-Dispatch] Customer dispatch loop exception:', custErr);
+            })
+          );
+        }
+      });
+
+      bgTasks.push(
+        emitRealtimeEvent('admin-dashboard', 'quote:created', {
+          quoteId: quote.id,
+          quoteNumber: quote.quoteNumber,
+          totalDevices: formattedDevices.length,
+        })
+      );
+
+      if (bgTasks.length > 0) {
+        waitUntil(Promise.allSettled(bgTasks));
       }
 
       return jsonResponse({
