@@ -125,73 +125,17 @@ async function sendPushNotification({
     let finalTitle = title;
     let finalBody = body;
 
-async function generateRandomShayariWithAI(): Promise<{ title: string; body: string } | null> {
-  const prompt =
-    'Generate 1 short, funny, catchy Hinglish shayari/one-liner push notification for WePickWeDrop (60-minute doorstep mobile repair, sell old phone for instant cash, certified refurbished phones). Return ONLY valid JSON: {"title":"<emoji + short catchy title max 50 chars>","body":"<short witty line max 100 chars>"}.';
-
-  try {
-    if (process.env.GEMINI_API_KEY) {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${process.env.GEMINI_API_KEY}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 1.0, responseMimeType: 'application/json' },
-          }),
-        }
-      );
-      if (res.ok) {
-        const data = await res.json();
-        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        const parsed = text ? JSON.parse(text) : null;
-        if (parsed?.title && parsed?.body) return { title: parsed.title, body: parsed.body };
-      }
-    }
-
-    if (process.env.OPENAI_API_KEY) {
-      const res = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
-        },
-        body: JSON.stringify({
-          model: 'gpt-4o-mini',
-          temperature: 1.0,
-          response_format: { type: 'json_object' },
-          messages: [{ role: 'user', content: prompt }],
-        }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const text = data?.choices?.[0]?.message?.content;
-        const parsed = text ? JSON.parse(text) : null;
-        if (parsed?.title && parsed?.body) return { title: parsed.title, body: parsed.body };
-      }
-    }
-  } catch {
-    // Fallback to local pool
-  }
-  return null;
-}
-
     if (mode === 'random_shayari' || (!finalTitle && !finalBody)) {
-      let pick = await generateRandomShayariWithAI();
-
-      if (!pick) {
-        const recentLogs = await prisma.notification.findMany({
-          where: { type: 'SHAYARI_SENT_LOG' },
-          orderBy: { createdAt: 'desc' },
-          take: SHAYARI_OFFERS.length - 1,
-          select: { title: true },
-        });
-        const recentTitles = new Set(recentLogs.map((l: any) => l.title));
-        const available = SHAYARI_OFFERS.filter((s) => !recentTitles.has(s.title));
-        const pool = available.length > 0 ? available : SHAYARI_OFFERS;
-        pick = pool[Math.floor(Math.random() * pool.length)];
-      }
+      const recentLogs = await prisma.notification.findMany({
+        where: { type: 'SHAYARI_SENT_LOG' },
+        orderBy: { createdAt: 'desc' },
+        take: SHAYARI_OFFERS.length - 1,
+        select: { title: true },
+      });
+      const recentTitles = new Set(recentLogs.map((l: any) => l.title));
+      const available = SHAYARI_OFFERS.filter((s) => !recentTitles.has(s.title));
+      const pool = available.length > 0 ? available : SHAYARI_OFFERS;
+      const pick = pool[Math.floor(Math.random() * pool.length)];
 
       finalTitle = pick.title;
       finalBody = pick.body;
