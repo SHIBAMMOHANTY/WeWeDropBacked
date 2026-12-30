@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
 
@@ -39,15 +39,63 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
+    const invoiceId = String(body.id || `EB-WPWB-${Math.floor(100000 + Math.random() * 900000)}`);
+    const payload = { ...body, id: invoiceId };
+
+    const existing = await prisma.notification.findFirst({
+      where: { type: 'SELLPHONE_INVOICE', relatedId: invoiceId },
+    });
+
+    if (existing) {
+      const updated = await prisma.notification.update({
+        where: { id: existing.id },
+        data: {
+          title: `Invoice ${invoiceId} - ${payload.modelName || 'Phone'}`,
+          message: JSON.stringify(payload),
+        },
+      });
+      return NextResponse.json({ success: true, data: { _dbId: updated.id, ...payload } }, { status: 200, headers: corsHeaders });
+    }
+
     const record = await prisma.notification.create({
       data: {
-        title: `Invoice ${body.id || ''} - ${body.modelName || 'Phone'}`,
-        message: JSON.stringify(body),
+        title: `Invoice ${invoiceId} - ${payload.modelName || 'Phone'}`,
+        message: JSON.stringify(payload),
         type: 'SELLPHONE_INVOICE',
-        relatedId: String(body.id || ''),
+        relatedId: invoiceId,
       },
     });
-    return NextResponse.json({ success: true, data: { _dbId: record.id, ...body } }, { status: 201, headers: corsHeaders });
+    return NextResponse.json({ success: true, data: { _dbId: record.id, ...payload } }, { status: 201, headers: corsHeaders });
+  } catch (err: any) {
+    return NextResponse.json({ success: false, error: err?.message || 'Server error' }, { status: 500, headers: corsHeaders });
+  }
+}
+
+export async function PUT(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const invoiceId = String(body.id || '');
+    if (!invoiceId) {
+      return NextResponse.json({ success: false, error: 'Missing invoice id' }, { status: 400, headers: corsHeaders });
+    }
+
+    const existing = await prisma.notification.findFirst({
+      where: { type: 'SELLPHONE_INVOICE', relatedId: invoiceId },
+    });
+
+    if (!existing) {
+      return NextResponse.json({ success: false, error: 'Invoice not found' }, { status: 404, headers: corsHeaders });
+    }
+
+    const updated = await prisma.notification.update({
+      where: { id: existing.id },
+      data: {
+        title: `Invoice ${invoiceId} - ${body.modelName || 'Phone'}`,
+        message: JSON.stringify(body),
+      },
+    });
+
+    return NextResponse.json({ success: true, data: { _dbId: updated.id, ...body } }, { headers: corsHeaders });
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err?.message || 'Server error' }, { status: 500, headers: corsHeaders });
   }
