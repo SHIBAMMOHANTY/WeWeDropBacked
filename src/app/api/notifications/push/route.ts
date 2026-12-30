@@ -12,18 +12,6 @@ const corsHeaders = {
 
 const SHAYARI_OFFERS = [
   {
-    title: '🎅 Santa toh gift dega, hum 60 min me phone!',
-    body: 'Christmas pe phone toot gaya? Ghar baithe repair karao! 🎄',
-  },
-  {
-    title: '🎄 Jingle Bells, Purana Phone Sells!',
-    body: 'Purana phone becho aur pao instant cash—Santa se bhi fast! 💸',
-  },
-  {
-    title: '❄️ Sardi me bahar kyun jana?',
-    body: 'Humara pilot ghar se phone pick karega, aur chamka ke dega! ✨',
-  },
-  {
     title: '💔 Ex ne dil toda? Phone mat todo!',
     body: 'Aur agar toot hi gaya hai, toh 60 min me ghar se pickup kara lo! 😉',
   },
@@ -34,6 +22,58 @@ const SHAYARI_OFFERS = [
   {
     title: '🍕 Pizza 30 min me, Phone repair 60 min me!',
     body: 'Service center ki line chhodo, ghar baithe phone theek karao. 🚀',
+  },
+  {
+    title: '📱 Screen pe crack, dil pe attack!',
+    body: 'Tension mat lo, humara pilot 60 min me naya display laga dega! ✨',
+  },
+  {
+    title: '💸 Purana phone pada hai bekaar?',
+    body: 'Bech do WePickWeDrop pe, pao instant UPI cash bina kisi jhanjhat ke! 🤑',
+  },
+  {
+    title: '☕ Chai thandi ho jayegi, par humara pilot nahi!',
+    body: 'Fastest doorstep pickup & repair in town—abhi book karo. 🛵',
+  },
+  {
+    title: '🌧️ Mausam ho ya phone hang, dono mood kharab karte hain!',
+    body: 'Phone ko do naya life, doorstep service sirf ek tap door. 🔧',
+  },
+  {
+    title: '😎 Swag tabhi jab phone ho chamakdaar!',
+    body: 'Cracked back glass ya dull battery? Aaj hi fix karao ghar baithe! 💎',
+  },
+  {
+    title: '🏃‍♂️ Service center ke chakkar lagana band!',
+    body: 'Ab service center khud aapke ghar aayega—60 min me! 🏠',
+  },
+  {
+    title: '📸 Selfie blur aa rahi hai?',
+    body: 'Camera lens ho ya speaker, sab original quality me repair hoga! 🎯',
+  },
+  {
+    title: '🔥 Naya phone lena hai par budget tight hai?',
+    body: '32-point checked refurbished phones dekho, warranty ke saath! 🛡️',
+  },
+  {
+    title: '⚡ Charger hila-hila ke thak gaye?',
+    body: 'Charging jack repair karao aur bina ruke scroll karo! 📲',
+  },
+  {
+    title: '🎁 Purane phone ka best daam chahiye?',
+    body: '60 second me price check karo aur ghar se free pickup pao! 🚚',
+  },
+  {
+    title: '🤫 Ek secret batayein?',
+    body: 'Aapka phone repair ho sakta hai bina ghar se bahar kadam rakhe! 🛋️',
+  },
+  {
+    title: '🚀 Rocket se tez, bharose me best!',
+    body: 'WePickWeDrop ke saath phone repair aur buyback dono super easy. 💯',
+  },
+  {
+    title: '🎧 Awaaz kam aa rahi hai ya mic kharab hai?',
+    body: 'Hello-hello bolna band karo, 60 min me speaker/mic fix karao! 🔊',
   },
 ];
 
@@ -86,9 +126,28 @@ async function sendPushNotification({
     let finalBody = body;
 
     if (mode === 'random_shayari' || (!finalTitle && !finalBody)) {
-      const pick = SHAYARI_OFFERS[Math.floor(Math.random() * SHAYARI_OFFERS.length)];
+      const recentLogs = await prisma.notification.findMany({
+        where: { type: 'SHAYARI_SENT_LOG' },
+        orderBy: { createdAt: 'desc' },
+        take: SHAYARI_OFFERS.length - 1,
+        select: { title: true },
+      });
+      const recentTitles = new Set(recentLogs.map((l: any) => l.title));
+      const available = SHAYARI_OFFERS.filter((s) => !recentTitles.has(s.title));
+      const pool = available.length > 0 ? available : SHAYARI_OFFERS;
+      const pick = pool[Math.floor(Math.random() * pool.length)];
       finalTitle = pick.title;
       finalBody = pick.body;
+
+      await prisma.notification
+        .create({
+          data: {
+            title: pick.title,
+            message: pick.body,
+            type: 'SHAYARI_SENT_LOG',
+          },
+        })
+        .catch(() => {});
     }
 
     if (!finalTitle || !finalBody) {
