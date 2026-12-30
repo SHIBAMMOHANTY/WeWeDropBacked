@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
 
@@ -48,6 +48,32 @@ export async function POST(req: NextRequest) {
       },
     });
     return NextResponse.json({ success: true, data: { _dbId: record.id, ...body } }, { status: 201, headers: corsHeaders });
+  } catch (err: any) {
+    return NextResponse.json({ success: false, error: err?.message || 'Server error' }, { status: 500, headers: corsHeaders });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const id = req.nextUrl.searchParams.get('id');
+    if (!id) {
+      return NextResponse.json({ success: false, error: 'Missing invoice id' }, { status: 400, headers: corsHeaders });
+    }
+
+    const numericId = Number(id);
+    const whereClause: any = {
+      type: 'SELLPHONE_INVOICE',
+      OR: [
+        { relatedId: id },
+        ...(!Number.isNaN(numericId) && Number.isInteger(numericId) ? [{ id: numericId }] : []),
+      ],
+    };
+
+    const deleted = await prisma.notification.deleteMany({
+      where: whereClause,
+    });
+
+    return NextResponse.json({ success: true, deletedCount: deleted.count }, { headers: corsHeaders });
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err?.message || 'Server error' }, { status: 500, headers: corsHeaders });
   }
